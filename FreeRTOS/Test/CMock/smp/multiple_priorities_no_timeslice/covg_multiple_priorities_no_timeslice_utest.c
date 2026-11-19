@@ -206,17 +206,14 @@ void vApplicationGetPassiveIdleTaskMemory( StaticTask_t ** ppxIdleTaskTCBBuffer,
 /**
  * @brief vTaskPreemptionEnable - Enable preemption of a task when scheduler is not running.
  *
- * The xPreemptionDisable of the task will be set to pdFALSE.
+ * The preemption disable count of the task is not changed before the scheduler
+ * starts.
  *
  * <b>Coverage</b>
  * @code{c}
  * if( xSchedulerRunning != pdFALSE )
  * {
- *     if( taskTASK_IS_RUNNING( pxTCB ) == pdTRUE )
- *     {
- *         xCoreID = ( BaseType_t ) pxTCB->xTaskRunState;
- *         prvYieldCore( xCoreID );
- *     }
+ *     ...
  * }
  * @endcode
  * ( xSchedulerRunning != pdFALSE ) is false.
@@ -226,7 +223,7 @@ void test_coverage_vTaskPreemptionEnable_scheduler_not_running( void )
     TCB_t xTaskTCB = { NULL };
 
     /* Setup variables. */
-    xTaskTCB.xPreemptionDisable = pdTRUE;
+    xTaskTCB.uxPreemptionDisable = 1U;
 
     /* Clear callback in commonSetUp. */
     vFakePortEnterCriticalSection_StubWithCallback( NULL );
@@ -240,13 +237,13 @@ void test_coverage_vTaskPreemptionEnable_scheduler_not_running( void )
     vTaskPreemptionEnable( &xTaskTCB );
 
     /* Validation. */
-    TEST_ASSERT( xTaskTCB.xPreemptionDisable == pdFALSE );
+    TEST_ASSERT_EQUAL( 1U, xTaskTCB.uxPreemptionDisable );
 }
 
 /**
  * @brief vTaskPreemptionEnable - Enable preemption of a task when scheduler is running.
  *
- * The xPreemptionDisable of the task will be set to pdFALSE.
+ * The uxPreemptionDisable of the task will be set to pdFALSE.
  *
  * <b>Coverage</b>
  * @code{c}
@@ -267,7 +264,7 @@ void test_coverage_vTaskPreemptionEnable_scheduler_running( void )
     TCB_t xTaskTCB = { NULL };
 
     /* Setup variable. */
-    xTaskTCB.xPreemptionDisable = pdTRUE;
+    xTaskTCB.uxPreemptionDisable = pdTRUE;
     xTaskTCB.xTaskRunState = -1; /* taskTASK_NOT_RUNNING. */
 
     xSchedulerRunning = pdTRUE;
@@ -284,13 +281,13 @@ void test_coverage_vTaskPreemptionEnable_scheduler_running( void )
     vTaskPreemptionEnable( &xTaskTCB );
 
     /* Validation. */
-    TEST_ASSERT( xTaskTCB.xPreemptionDisable == pdFALSE );
+    TEST_ASSERT( xTaskTCB.uxPreemptionDisable == pdFALSE );
 }
 
 /**
  * @brief vTaskPreemptionEnable - Enable preemption of a task with NULL handle.
  *
- * The xPreemptionDisable of the task on core 0 will be set to pdFALSE.
+ * The uxPreemptionDisable of the task on core 0 will be set to pdFALSE.
  *
  * <b>Coverage</b>
  * @code{c}
@@ -303,9 +300,12 @@ void test_coverage_vTaskPreemptionEnable_null_handle( void )
     TCB_t xTaskTCB = { NULL };
     UBaseType_t uxInterruptMask = 0x12345678;
 
-    xTaskTCB.xPreemptionDisable = pdTRUE;
+    xTaskTCB.uxPreemptionDisable = 1U;
     xTaskTCB.xTaskRunState = -1; /* taskTASK_NOT_RUNNING. */
     pxCurrentTCBs[ 0 ] = &xTaskTCB;
+
+    /* The count of the current task is only changed while the scheduler runs. */
+    xSchedulerRunning = pdTRUE;
 
     /* Clear callback in commonSetUp. */
     vFakePortEnterCriticalSection_StubWithCallback( NULL );
@@ -325,13 +325,13 @@ void test_coverage_vTaskPreemptionEnable_null_handle( void )
     vTaskPreemptionEnable( NULL );
 
     /* Expection. */
-    TEST_ASSERT( pxCurrentTCBs[ 0 ]->xPreemptionDisable == pdFALSE );
+    TEST_ASSERT_EQUAL( 0U, pxCurrentTCBs[ 0 ]->uxPreemptionDisable );
 }
 
 /**
  * @brief vTaskPreemptionEnable - Enable preemption of a task which is not running.
  *
- * The xPreemptionDisable of the task will be set to pdFALSE. The xTaskRunState is
+ * The uxPreemptionDisable of the task will be set to pdFALSE. The xTaskRunState is
  * set to greater than ( configNUMBER_OF_CORES - 1 ).
  *
  * <b>Coverage</b>
@@ -353,7 +353,7 @@ void test_coverage_vTaskPreemptionEnable_task_not_running_gt_cores( void )
     TCB_t xTaskTCB = { NULL };
 
     /* Setup variables. */
-    xTaskTCB.xPreemptionDisable = pdTRUE;
+    xTaskTCB.uxPreemptionDisable = pdTRUE;
     xTaskTCB.xTaskRunState = configNUMBER_OF_CORES;
 
     xSchedulerRunning = pdTRUE;
@@ -370,35 +370,82 @@ void test_coverage_vTaskPreemptionEnable_task_not_running_gt_cores( void )
     vTaskPreemptionEnable( &xTaskTCB );
 
     /* Validation. */
-    TEST_ASSERT( xTaskTCB.xPreemptionDisable == pdFALSE );
+    TEST_ASSERT( xTaskTCB.uxPreemptionDisable == pdFALSE );
 }
 
 /**
- * @brief vTaskPreemptionEnable - Enable preemption of a task which is running.
+ * @brief vTaskPreemptionEnable - Enable preemption of a running task with no yield pending.
  *
- * The xPreemptionDisable of the task will be set to pdFALSE.
+ * The preemption disable count of the task reaches zero. Without granular locks
+ * the core of the running task is asked to yield, as a task readied while
+ * preemption was disabled was not pended.
  *
  * <b>Coverage</b>
  * @code{c}
- * if( xSchedulerRunning != pdFALSE )
- * {
- *     if( taskTASK_IS_RUNNING( pxTCB ) == pdTRUE )
- *     {
- *         xCoreID = ( BaseType_t ) pxTCB->xTaskRunState;
- *         prvYieldCore( xCoreID );
- *     }
- * }
+ * else if( ( taskTASK_IS_RUNNING( pxTCB ) != pdFALSE ) && ( taskPREEMPTION_ENABLE_YIELDS( pxTCB ) != pdFALSE ) )
  * @endcode
- * ( xSchedulerRunning != pdFALSE ) is true.
- * ( taskTASK_IS_RUNNING( pxTCB ) == pdTRUE ) is true.
+ * ( taskTASK_IS_RUNNING( pxTCB ) != pdFALSE ) is true.
+ * ( xYieldPendings[ ( pxTCB )->xTaskRunState ] != pdFALSE ) is false.
  */
 void test_coverage_vTaskPreemptionEnable_task_running( void )
 {
     TCB_t xTaskTCB = { NULL };
 
     /* Setup variables. */
-    xTaskTCB.xPreemptionDisable = pdTRUE;
+    xTaskTCB.uxPreemptionDisable = 1U;
     xTaskTCB.xTaskRunState = 0;
+    xYieldPendings[ 0 ] = pdFALSE;
+
+    xSchedulerRunning = pdTRUE;
+
+    /* Clear callback in commonSetUp. */
+    vFakePortCheckIfInISR_StopIgnore();
+    vFakePortEnterCriticalSection_StubWithCallback( NULL );
+    vFakePortExitCriticalSection_StubWithCallback( NULL );
+    vFakePortGetCoreID_StubWithCallback( NULL );
+
+    /* Expectations. The count changes in one critical section, and the yield
+     * of the task's core is requested in a second one. */
+    vFakePortEnterCriticalSection_Expect();
+    vFakePortExitCriticalSection_Expect();
+    vFakePortEnterCriticalSection_Expect();
+    vFakePortGetCoreID_ExpectAndReturn( 0 ); /* Expection in prvYieldCore. */
+    vFakePortExitCriticalSection_Expect();
+
+    /* API call. */
+    vTaskPreemptionEnable( &xTaskTCB );
+
+    /* Validation. */
+    TEST_ASSERT_EQUAL( 0U, xTaskTCB.uxPreemptionDisable );
+    TEST_ASSERT_EQUAL( pdTRUE, xYieldPendings[ 0 ] );
+}
+
+/**
+ * @brief vTaskPreemptionEnable - Enable preemption of a running task with a yield pending.
+ *
+ * A yield was requested of the task's core while preemption was disabled. When
+ * the count reaches zero the core is asked to yield.
+ *
+ * <b>Coverage</b>
+ * @code{c}
+ * else if( ( taskTASK_IS_RUNNING( pxTCB ) != pdFALSE ) && ( xYieldPendings[ ( pxTCB )->xTaskRunState ] != pdFALSE ) )
+ * {
+ *     ( xTaskRequestedToYield ) = pdTRUE;
+ * }
+ * ...
+ * prvYieldCore( xExecutingCore );
+ * @endcode
+ * ( taskTASK_IS_RUNNING( pxTCB ) != pdFALSE ) is true.
+ * ( xYieldPendings[ ( pxTCB )->xTaskRunState ] != pdFALSE ) is true.
+ */
+void test_coverage_vTaskPreemptionEnable_task_running_yield_pending( void )
+{
+    TCB_t xTaskTCB = { NULL };
+
+    /* Setup variables. */
+    xTaskTCB.uxPreemptionDisable = 1U;
+    xTaskTCB.xTaskRunState = 0;
+    xYieldPendings[ 0 ] = pdTRUE;
 
     xSchedulerRunning = pdTRUE;
 
@@ -410,6 +457,8 @@ void test_coverage_vTaskPreemptionEnable_task_running( void )
 
     /* Expectations. */
     vFakePortEnterCriticalSection_Expect();
+    vFakePortExitCriticalSection_Expect();
+    vFakePortEnterCriticalSection_Expect();
     vFakePortGetCoreID_ExpectAndReturn( 0 ); /* Expection in prvYieldCore. */
     vFakePortExitCriticalSection_Expect();
 
@@ -417,7 +466,8 @@ void test_coverage_vTaskPreemptionEnable_task_running( void )
     vTaskPreemptionEnable( &xTaskTCB );
 
     /* Validation. */
-    TEST_ASSERT( xTaskTCB.xPreemptionDisable == pdFALSE );
+    TEST_ASSERT_EQUAL( 0U, xTaskTCB.uxPreemptionDisable );
+    TEST_ASSERT_EQUAL( pdTRUE, xYieldPendings[ 0 ] );
 }
 
 /**
@@ -1494,7 +1544,7 @@ void test_coverage_prvYieldForTask_task_yield_pending( void )
  *     ( xYieldPendings[ uxCore ] == pdFALSE ) )
  * {
  *     #if ( configUSE_TASK_PREEMPTION_DISABLE == 1 )
- *         if( pxCurrentTCBs[ uxCore ]->xPreemptionDisable == pdFALSE )
+ *         if( pxCurrentTCBs[ uxCore ]->uxPreemptionDisable == pdFALSE )
  *     #endif
  *     {
  *         xLowestPriority = xTaskPriority;
@@ -1502,7 +1552,7 @@ void test_coverage_prvYieldForTask_task_yield_pending( void )
  *     }
  * }
  * @endcode
- * ( pxCurrentTCBs[ uxCore ]->xPreemptionDisable == pdFALSE ) is false.
+ * ( pxCurrentTCBs[ uxCore ]->uxPreemptionDisable == pdFALSE ) is false.
  */
 void test_coverage_prvSelectHighestPriorityTask_affinity_preemption_disabled( void )
 {
@@ -1546,7 +1596,7 @@ void test_coverage_prvSelectHighestPriorityTask_affinity_preemption_disabled( vo
     xTaskTCBs[ configNUMBER_OF_CORES ].xTaskRunState = 0;
 
     /* Task 1 has preemption disabled. */
-    xTaskTCBs[ 1 ].xPreemptionDisable = pdTRUE;
+    xTaskTCBs[ 1 ].uxPreemptionDisable = pdTRUE;
 
     /* Setup the affinity mask for TN and TN+1. */
     xTaskTCBs[ configNUMBER_OF_CORES ].uxCoreAffinityMask = ( 1 << 0 ) | ( 1 << 1 );
@@ -1587,7 +1637,7 @@ void test_coverage_prvSelectHighestPriorityTask_affinity_preemption_disabled( vo
  *     ( xYieldPendings[ uxCore ] == pdFALSE ) )
  * {
  *     #if ( configUSE_TASK_PREEMPTION_DISABLE == 1 )
- *         if( pxCurrentTCBs[ uxCore ]->xPreemptionDisable == pdFALSE )
+ *         if( pxCurrentTCBs[ uxCore ]->uxPreemptionDisable == pdFALSE )
  *     #endif
  *     {
  *         xLowestPriority = xTaskPriority;
@@ -1595,7 +1645,7 @@ void test_coverage_prvSelectHighestPriorityTask_affinity_preemption_disabled( vo
  *     }
  * }
  * @endcode
- * ( pxCurrentTCBs[ uxCore ]->xPreemptionDisable == pdFALSE ) is true.
+ * ( pxCurrentTCBs[ uxCore ]->uxPreemptionDisable == pdFALSE ) is true.
  */
 void test_coverage_prvSelectHighestPriorityTask_affinity_preemption_enabled( void )
 {
@@ -1639,7 +1689,7 @@ void test_coverage_prvSelectHighestPriorityTask_affinity_preemption_enabled( voi
     xTaskTCBs[ configNUMBER_OF_CORES ].xTaskRunState = 0;
 
     /* Task 1 has preemption disabled. */
-    xTaskTCBs[ 1 ].xPreemptionDisable = pdFALSE;
+    xTaskTCBs[ 1 ].uxPreemptionDisable = pdFALSE;
 
     /* Setup the affinity mask for TN and TN+1. */
     xTaskTCBs[ configNUMBER_OF_CORES ].uxCoreAffinityMask = ( 1 << 0 ) | ( 1 << 1 );

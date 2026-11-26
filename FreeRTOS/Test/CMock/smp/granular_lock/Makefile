@@ -26,7 +26,8 @@ SUITE_UT_SRC        :=  granular_lock_tasks_utest.c \
                         granular_lock_deferred_utest.c \
                         granular_lock_preemption_utest.c \
                         covg_granular_lock_runstate_utest.c \
-                        granular_lock_queue_api_utest.c
+                        granular_lock_queue_api_utest.c \
+                        granular_lock_misc_utest.c
 
 # SUITE_SUPPORT_SRC: .c files used for testing that do not contain test cases.
 # Paths are relative to PROJECT_DIR

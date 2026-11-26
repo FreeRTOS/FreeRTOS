@@ -1,0 +1,259 @@
+/*
+ * FreeRTOS V202212.00
+ * Copyright (C) 2020 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to
+ * use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ * the Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ * IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ *
+ * https://www.FreeRTOS.org
+ * https://github.com/FreeRTOS
+ *
+ */
+/*! @file granular_lock_single_priority_utest.c */
+
+/*
+ * Granular lock tests with configRUN_MULTIPLE_PRIORITIES 0. When a task of a
+ * higher priority becomes ready, every core that runs a task of a lower
+ * priority is asked to yield. A core whose task has preemption disabled is
+ * then marked to yield without a cross-core interrupt, and the yield is due
+ * when the task enables preemption. The task of the higher priority runs on
+ * the first core that yields, so the tests check that no core runs a task of
+ * the lower priority afterwards, not which core it runs on.
+ *
+ * A mark that arrives before a data group lock or critical section is taken
+ * makes the entry yield before the operation. That is the run state loop at
+ * the entry, which CMock cannot model after the task switch. The covg_ tests
+ * of the granular_lock group and the target stress test cover it.
+ */
+
+/* C runtime includes. */
+#include <stdlib.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+/* Task includes */
+#include "FreeRTOS.h"
+#include "FreeRTOSConfig.h"
+#include "timers.h"
+
+/* Test includes. */
+#include "unity.h"
+#include "unity_memory.h"
+#include "../global_vars.h"
+#include "../smp_utest_common.h"
+#include "../granular_lock_utest_common.h"
+
+/* Mock includes. */
+#include "mock_fake_assert.h"
+#include "mock_fake_port.h"
+#include "mock_portmacro.h"
+
+/* =============================  DEFINES  ================================== */
+
+/* The value of taskTASK_SCHEDULED_TO_YIELD in tasks.c. */
+#define TEST_TASK_SCHEDULED_TO_YIELD    ( ( BaseType_t ) ( -2 ) )
+
+/* ===========================  EXTERN VARIABLES  =========================== */
+
+extern volatile BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
+extern volatile TCB_t * pxCurrentTCBs[ configNUMBER_OF_CORES ];
+
+/* ===========================  STATIC VARIABLES  =========================== */
+
+static TaskHandle_t xTaskHandles[ configNUMBER_OF_CORES ] = { NULL };
+
+/* ============================  Unity Fixtures  ============================ */
+
+/*! called before each testcase */
+void setUp( void )
+{
+    granularLocksSetUp();
+}
+
+/*! called after each testcase */
+void tearDown( void )
+{
+    granularLocksTearDown();
+}
+
+/*! called at the beginning of the whole suite */
+void suiteSetUp()
+{
+}
+
+/*! called at the end of the whole suite */
+int suiteTearDown( int numFailures )
+{
+    return numFailures;
+}
+
+/* ===========================  Helper functions  =========================== */
+
+/* Creates one task of priority 1 per core and starts the scheduler. Moves a
+ * task that runs on a core other than core 0 to xTaskHandles[ 0 ] and returns
+ * its core, so that the core under test is not the core that started the
+ * scheduler. */
+static BaseType_t prvStart( void )
+{
+    uint32_t i;
+    BaseType_t xCore = -1;
+
+    for( i = 0; i < configNUMBER_OF_CORES; i++ )
+    {
+        xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ i ] );
+    }
+
+    vTaskStartScheduler();
+
+    /* A port starts the first task with interrupts enabled. The CMock port
+     * leaves core 0 with interrupts disabled, so enable them as the start of
+     * the first task does, which also performs the core yields pending for
+     * core 0. */
+    vSetCurrentCore( 0 );
+    portENABLE_INTERRUPTS();
+
+    for( i = 0; i < configNUMBER_OF_CORES; i++ )
+    {
+        const BaseType_t xRunState = ( ( TCB_t * ) xTaskHandles[ i ] )->xTaskRunState;
+
+        if( ( xRunState > 0 ) && ( xRunState < configNUMBER_OF_CORES ) )
+        {
+            TaskHandle_t xTask = xTaskHandles[ i ];
+
+            xTaskHandles[ i ] = xTaskHandles[ 0 ];
+            xTaskHandles[ 0 ] = xTask;
+            xCore = xRunState;
+            break;
+        }
+    }
+
+    TEST_ASSERT_TRUE( xCore > 0 );
+
+    return xCore;
+}
+
+/* The task under test no longer runs on its core: it was switched out, not
+ * only marked to yield. */
+static void prvAssertSwitchedOut( BaseType_t xCore )
+{
+    TEST_ASSERT_NOT_EQUAL( ( TCB_t * ) xTaskHandles[ 0 ], ( TCB_t * ) pxCurrentTCBs[ xCore ] );
+    TEST_ASSERT_EQUAL( taskTASK_NOT_RUNNING, ( ( TCB_t * ) xTaskHandles[ 0 ] )->xTaskRunState );
+    TEST_ASSERT_EQUAL( eReady, eTaskGetState( xTaskHandles[ 0 ] ) );
+}
+
+/* With a single priority, no core runs a task of a priority between the idle
+ * priority and uxHighest while a task of priority uxHighest runs. */
+static void prvAssertNoLowerPriorityTaskRuns( UBaseType_t uxHighest )
+{
+    BaseType_t xCore;
+
+    for( xCore = 0; xCore < configNUMBER_OF_CORES; xCore++ )
+    {
+        const UBaseType_t uxPriority = ( ( TCB_t * ) pxCurrentTCBs[ xCore ] )->uxPriority;
+
+        TEST_ASSERT_TRUE( ( uxPriority == tskIDLE_PRIORITY ) || ( uxPriority == uxHighest ) );
+    }
+}
+
+/* ==============================  Test Cases  ============================== */
+
+/**
+ * @brief A core whose task has preemption disabled and already has a yield
+ * pending is still marked to yield when a task of a higher priority becomes
+ * ready.
+ */
+void test_granular_locks_single_priority_core_with_pending_yield_is_marked( void )
+{
+    TaskHandle_t xHigher = NULL;
+    BaseType_t xCore = prvStart();
+    TCB_t * pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+
+    vSetCurrentCore( xCore );
+    vTaskPreemptionDisable( NULL );
+
+    /* A yield of the core is already pending. */
+    vTaskYieldWithinAPI();
+    TEST_ASSERT_EQUAL( pdTRUE, xYieldPendings[ xCore ] );
+    TEST_ASSERT_EQUAL( xCore, pxTCB->xTaskRunState );
+
+    vSetCurrentCore( ( xCore + 1 ) % configNUMBER_OF_CORES );
+    xTaskCreate( vSmpTestTask, "Higher", configMINIMAL_STACK_SIZE, NULL, 2, &xHigher );
+
+    /* The core is marked to yield, and its task still runs. */
+    TEST_ASSERT_EQUAL( TEST_TASK_SCHEDULED_TO_YIELD, pxTCB->xTaskRunState );
+    TEST_ASSERT_EQUAL( pdTRUE, xYieldPendings[ xCore ] );
+
+    vSetCurrentCore( xCore );
+    vTaskPreemptionEnable( NULL );
+
+    prvAssertSwitchedOut( xCore );
+    TEST_ASSERT_EQUAL( eRunning, eTaskGetState( xHigher ) );
+    prvAssertNoLowerPriorityTaskRuns( 2 );
+}
+
+/**
+ * @brief A task that is marked to yield while it holds a data group lock
+ * yields when it unlocks the data group.
+ */
+void test_granular_locks_single_priority_marked_task_yields_at_unlock( void )
+{
+    static portSPINLOCK_TYPE xDataGroupTaskSpinlock = portINIT_SPINLOCK_STATIC;
+    TaskHandle_t xHigher = NULL;
+    BaseType_t xCore = prvStart();
+    TCB_t * pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+
+    xDataGroupTaskSpinlock.uxLockCount = 0;
+
+    vSetCurrentCore( xCore );
+    taskDATA_GROUP_LOCK( &xDataGroupTaskSpinlock );
+
+    vSetCurrentCore( ( xCore + 1 ) % configNUMBER_OF_CORES );
+    xTaskCreate( vSmpTestTask, "Higher", configMINIMAL_STACK_SIZE, NULL, 2, &xHigher );
+    TEST_ASSERT_EQUAL( TEST_TASK_SCHEDULED_TO_YIELD, pxTCB->xTaskRunState );
+
+    vSetCurrentCore( xCore );
+    ( void ) taskDATA_GROUP_UNLOCK( &xDataGroupTaskSpinlock );
+
+    TEST_ASSERT_EQUAL( 0U, xDataGroupTaskSpinlock.uxLockCount );
+    prvAssertSwitchedOut( xCore );
+}
+
+/**
+ * @brief A core that is marked to yield while its task has preemption disabled
+ * gets the cross-core yield when another core enables the task's preemption by
+ * handle.
+ */
+void test_granular_locks_single_priority_marked_core_yields_on_enable_by_handle( void )
+{
+    TaskHandle_t xHigher = NULL;
+    BaseType_t xCore = prvStart();
+    BaseType_t xOtherCore = ( xCore + 1 ) % configNUMBER_OF_CORES;
+    TCB_t * pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+
+    vSetCurrentCore( xOtherCore );
+    vTaskPreemptionDisable( xTaskHandles[ 0 ] );
+    xTaskCreate( vSmpTestTask, "Higher", configMINIMAL_STACK_SIZE, NULL, 2, &xHigher );
+    TEST_ASSERT_EQUAL( TEST_TASK_SCHEDULED_TO_YIELD, pxTCB->xTaskRunState );
+
+    vTaskPreemptionEnable( xTaskHandles[ 0 ] );
+
+    prvAssertSwitchedOut( xCore );
+    TEST_ASSERT_EQUAL( 0U, pxTCB->uxPreemptionDisable );
+    TEST_ASSERT_EQUAL( eRunning, eTaskGetState( xHigher ) );
+    prvAssertNoLowerPriorityTaskRuns( 2 );
+}

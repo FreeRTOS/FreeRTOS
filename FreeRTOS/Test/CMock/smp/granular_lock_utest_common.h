@@ -47,6 +47,23 @@
 void granularLocksSetUp( void );
 void granularLocksTearDown( void );
 
+/* Calls pxHook at the start of every portDISABLE_INTERRUPTS(), before the
+ * interrupt state of the calling core is updated. A NULL hook removes it. The
+ * setup function removes the hook before each test. */
+void vGranularLocksSetDisableInterruptsHook( void ( * pxHook )( void ) );
+
+/* Calls pxHook at the start of every portENABLE_INTERRUPTS(), before the
+ * interrupt state of the calling core is updated and before pending core
+ * yields are performed. A NULL hook removes it. The setup function removes the
+ * hook before each test. */
+void vGranularLocksSetEnableInterruptsHook( void ( * pxHook )( void ) );
+
+/* Calls pxHook at the start of every portGET_SPINLOCK(), with the core and the
+ * spinlock. A NULL hook removes it. The setup function removes the hook before
+ * each test. */
+void vGranularLocksSetGetSpinlockHook( void ( * pxHook )( BaseType_t xCoreID,
+                                                          portSPINLOCK_TYPE * pxSpinlock ) );
+
 /* ==========================  Helper functions =========================== */
 
 /**

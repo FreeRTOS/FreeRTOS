@@ -215,11 +215,25 @@ static void vFakePortReleaseSpinlock_failure_callback( BaseType_t xCoreID,
     TEST_ASSERT_NOT_EQUAL( xCoreID, pxSpinlock->xOwnerCore );
 }
 
+static void ( * pxGetSpinlockHook )( BaseType_t xCoreID,
+                                     portSPINLOCK_TYPE * pxSpinlock ) = NULL;
+
+void vGranularLocksSetGetSpinlockHook( void ( * pxHook )( BaseType_t xCoreID,
+                                                          portSPINLOCK_TYPE * pxSpinlock ) )
+{
+    pxGetSpinlockHook = pxHook;
+}
+
 static void vFakePortGetSpinlock_callback( BaseType_t xCoreID,
                                            portSPINLOCK_TYPE * pxSpinlock,
                                            int cmock_num_calls )
 {
     TEST_ASSERT_NOT_EQUAL( NULL, pxSpinlock );
+
+    if( pxGetSpinlockHook != NULL )
+    {
+        pxGetSpinlockHook( xCoreID, pxSpinlock );
+    }
 
     if( pxSpinlock->uxLockCount == 0 )
     {
@@ -320,14 +334,42 @@ static void vFakePortClearInterruptMask_callback( UBaseType_t uxNewMaskValue,
     vYieldCores();
 }
 
+static void ( * pxDisableInterruptsHook )( void ) = NULL;
+
+void vGranularLocksSetDisableInterruptsHook( void ( * pxHook )( void ) )
+{
+    pxDisableInterruptsHook = pxHook;
+}
+
 static uint32_t vFakePortDisableInterrupts_callback( int cmock_num_calls )
 {
+    ( void ) cmock_num_calls;
+
+    if( pxDisableInterruptsHook != NULL )
+    {
+        pxDisableInterruptsHook();
+    }
+
     xInterruptDisableStatus[ portGET_CORE_ID() ] = pdTRUE;
     return 0;
 }
 
+static void ( * pxEnableInterruptsHook )( void ) = NULL;
+
+void vGranularLocksSetEnableInterruptsHook( void ( * pxHook )( void ) )
+{
+    pxEnableInterruptsHook = pxHook;
+}
+
 static void vFakePortEnableInterrupts_callback( int cmock_num_calls )
 {
+    ( void ) cmock_num_calls;
+
+    if( pxEnableInterruptsHook != NULL )
+    {
+        pxEnableInterruptsHook();
+    }
+
     xInterruptDisableStatus[ portGET_CORE_ID() ] = pdFALSE;
 
     /* Check if and pending core yield. */
@@ -381,6 +423,9 @@ void granularLocksSetUp( void )
     vFakePortClearInterruptMask_Stub( vFakePortClearInterruptMask_callback );
 
     memset( xInterruptDisableStatus, 0, sizeof( BaseType_t ) * configNUMBER_OF_CORES );
+    pxDisableInterruptsHook = NULL;
+    pxGetSpinlockHook = NULL;
+    pxEnableInterruptsHook = NULL;
     vFakePortDisableInterrupts_StopIgnore();
     vFakePortDisableInterrupts_Stub( vFakePortDisableInterrupts_callback );
     vFakePortEnableInterrupts_StopIgnore();

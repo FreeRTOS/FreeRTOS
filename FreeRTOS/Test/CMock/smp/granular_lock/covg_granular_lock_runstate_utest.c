@@ -68,9 +68,15 @@
 /* The value of taskTASK_SCHEDULED_TO_YIELD in tasks.c. */
 #define TEST_TASK_SCHEDULED_TO_YIELD    ( ( BaseType_t ) ( -2 ) )
 
+/* The number of loop passes after which a loop that does not end is stopped. */
+#define TEST_LOOP_BOUND                 100U
+
 /* ===========================  EXTERN VARIABLES  =========================== */
 
 extern uint32_t xPortCriticalNestingCount[ configNUMBER_OF_CORES ];
+extern volatile BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
+extern portSPINLOCK_TYPE xTaskSpinlock;
+extern portSPINLOCK_TYPE xISRSpinlock;
 
 /* ===========================  STATIC VARIABLES  =========================== */
 
@@ -99,6 +105,14 @@ static uint32_t ulTaskLockCountAtEnable = 0xFFU;
 static uint32_t ulISRLockCountAtEnable = 0xFFU;
 static uint32_t ulNestingAtEnable = 0xFFU;
 
+/* What the hooks saw for a task that its own core marked to yield. */
+static BaseType_t xInEntry = pdFALSE;
+static uint32_t ulLoopPasses = 0U;
+static BaseType_t xLoopBoundHit = pdFALSE;
+static BaseType_t xYieldInEntry = pdFALSE;
+static uint32_t ulKernelTaskLockCountAtYield = 0xFFU;
+static uint32_t ulKernelISRLockCountAtYield = 0xFFU;
+
 /* ============================  Unity Fixtures  ============================ */
 
 /*! called before each testcase */
@@ -120,6 +134,12 @@ void setUp( void )
     ulTaskLockCountAtEnable = 0xFFU;
     ulISRLockCountAtEnable = 0xFFU;
     ulNestingAtEnable = 0xFFU;
+    xInEntry = pdFALSE;
+    ulLoopPasses = 0U;
+    xLoopBoundHit = pdFALSE;
+    xYieldInEntry = pdFALSE;
+    ulKernelTaskLockCountAtYield = 0xFFU;
+    ulKernelISRLockCountAtYield = 0xFFU;
 }
 
 /*! called after each testcase */
@@ -302,6 +322,185 @@ void test_coverage_data_group_lock_marked_task_releases_lock_before_enable( void
 
     TEST_ASSERT_EQUAL( pdTRUE, xMarked );
     TEST_ASSERT_EQUAL( pdTRUE, xYieldPointSeen );
+    TEST_ASSERT_EQUAL( 0U, ulTaskLockCountAtYield );
+
+    ( void ) taskDATA_GROUP_UNLOCK( &xDataGroupTaskSpinlock );
+}
+
+/* ==================  Own core mark from an interrupt  ===================== */
+
+/* Leaves the task in the state that prvYieldCore() leaves it in when an
+ * interrupt on the core of the task makes a task of a higher priority ready
+ * there and does not yield: marked to yield, with the yield pended, and with no
+ * core yield pending in the fake port. */
+static void prvMarkFromOwnCoreInterrupt( void )
+{
+    pxTestTCB->xTaskRunState = TEST_TASK_SCHEDULED_TO_YIELD;
+    xYieldPendings[ xTaskCore ] = pdTRUE;
+}
+
+/* Counts a pass of a loop that the marked task runs, and stops a loop that
+ * does not end after TEST_LOOP_BOUND passes. */
+static void prvCountLoopPass( void )
+{
+    if( ( xInEntry != pdFALSE ) &&
+        ( portGET_CORE_ID() == xTaskCore ) &&
+        ( pxTestTCB->xTaskRunState == TEST_TASK_SCHEDULED_TO_YIELD ) )
+    {
+        ulLoopPasses++;
+
+        if( ulLoopPasses >= TEST_LOOP_BOUND )
+        {
+            xLoopBoundHit = pdTRUE;
+            pxTestTCB->xTaskRunState = xTaskCore;
+        }
+    }
+}
+
+/* Counts a pass at each take of the data group spinlock, after the first take
+ * marked the task. */
+static void prvMarkAndCountAtSpinlockHook( BaseType_t xCoreID,
+                                           portSPINLOCK_TYPE * pxSpinlock )
+{
+    if( ( xCoreID == xTaskCore ) && ( pxSpinlock == &xDataGroupTaskSpinlock ) )
+    {
+        if( xMarked == pdFALSE )
+        {
+            xMarked = pdTRUE;
+            prvMarkFromOwnCoreInterrupt();
+        }
+        else
+        {
+            prvCountLoopPass();
+        }
+    }
+}
+
+/* Records the first yield inside the entry and stands for the switch: when the
+ * task runs again its run state is its core and the pended yield is done. */
+static void prvYieldInEntry( int cmock_num_calls )
+{
+    ( void ) cmock_num_calls;
+
+    if( ( xInEntry != pdFALSE ) && ( portGET_CORE_ID() == xTaskCore ) )
+    {
+        if( xYieldInEntry == pdFALSE )
+        {
+            xYieldInEntry = pdTRUE;
+            ulTCBLockCountAtYield = pxTestTCB->xTCBSpinlock.uxLockCount;
+            ulKernelTaskLockCountAtYield = xTaskSpinlock.uxLockCount;
+            ulKernelISRLockCountAtYield = xISRSpinlock.uxLockCount;
+            ulTaskLockCountAtYield = xDataGroupTaskSpinlock.uxLockCount;
+            ulNestingAtYield = xPortCriticalNestingCount[ xTaskCore ];
+        }
+
+        pxTestTCB->xTaskRunState = xTaskCore;
+        xYieldPendings[ xTaskCore ] = pdFALSE;
+    }
+}
+
+static void prvStartOwnCoreMark( void )
+{
+    prvStart();
+    vFakePortYield_Stub( prvYieldInEntry );
+    vFakePortYieldWithinAPI_Stub( prvYieldInEntry );
+    vGranularLocksSetEnableInterruptsHook( prvCountLoopPass );
+}
+
+static void prvAssertYieldedInLoop( void )
+{
+    TEST_ASSERT_FALSE_MESSAGE( xLoopBoundHit, "The run state loop did not end" );
+    TEST_ASSERT_EQUAL( pdTRUE, xYieldInEntry );
+    TEST_ASSERT_EQUAL( 0U, ulKernelTaskLockCountAtYield );
+    TEST_ASSERT_EQUAL( 0U, ulKernelISRLockCountAtYield );
+    TEST_ASSERT_EQUAL( 0U, ulNestingAtYield );
+    TEST_ASSERT_EQUAL( xTaskCore, pxTestTCB->xTaskRunState );
+}
+
+/**
+ * @brief A task that its own core marked to yield from an interrupt, with no
+ * yield interrupt pending, yields in the TCB critical section loop of
+ * vTaskPreemptionDisable( NULL ) with its TCB spinlock released.
+ */
+void test_coverage_tcb_critical_section_own_core_mark_yields( void )
+{
+    prvStartOwnCoreMark();
+    prvMarkFromOwnCoreInterrupt();
+
+    xInEntry = pdTRUE;
+    vTaskPreemptionDisable( NULL );
+    xInEntry = pdFALSE;
+
+    vGranularLocksSetEnableInterruptsHook( NULL );
+
+    prvAssertYieldedInLoop();
+    TEST_ASSERT_EQUAL( 0U, ulTCBLockCountAtYield );
+    TEST_ASSERT_EQUAL( 1U, ulLoopPasses );
+
+    vTaskPreemptionEnable( NULL );
+}
+
+/**
+ * @brief A task that its own core marked to yield from an interrupt, with no
+ * yield interrupt pending, yields in the kernel critical section loop of a
+ * kernel function with both kernel spinlocks released.
+ */
+void test_coverage_kernel_critical_section_own_core_mark_yields( void )
+{
+    prvStartOwnCoreMark();
+    prvMarkFromOwnCoreInterrupt();
+
+    xInEntry = pdTRUE;
+    vTaskPrioritySet( NULL, 1 );
+    xInEntry = pdFALSE;
+
+    vGranularLocksSetEnableInterruptsHook( NULL );
+
+    prvAssertYieldedInLoop();
+    TEST_ASSERT_EQUAL( 1U, ulLoopPasses );
+}
+
+/**
+ * @brief A task that its own core marked to yield from an interrupt, with no
+ * yield interrupt pending, yields in the loop of vTaskSuspendAll() with both
+ * kernel spinlocks released, before it suspends the scheduler.
+ */
+void test_coverage_scheduler_suspension_own_core_mark_yields( void )
+{
+    prvStartOwnCoreMark();
+    prvMarkFromOwnCoreInterrupt();
+
+    xInEntry = pdTRUE;
+    vTaskSuspendAll();
+    xInEntry = pdFALSE;
+
+    vGranularLocksSetEnableInterruptsHook( NULL );
+
+    prvAssertYieldedInLoop();
+    TEST_ASSERT_EQUAL( 1U, ulLoopPasses );
+
+    ( void ) xTaskResumeAll();
+}
+
+/**
+ * @brief A task that its own core marked to yield from an interrupt while it
+ * took a data group lock yields at the preemption enable of the data group
+ * lock loop, with the data group spinlock released.
+ */
+void test_coverage_data_group_lock_own_core_mark_yields( void )
+{
+    prvStartOwnCoreMark();
+    vGranularLocksSetGetSpinlockHook( prvMarkAndCountAtSpinlockHook );
+
+    xInEntry = pdTRUE;
+    taskDATA_GROUP_LOCK( &xDataGroupTaskSpinlock );
+    xInEntry = pdFALSE;
+
+    vGranularLocksSetGetSpinlockHook( NULL );
+    vGranularLocksSetEnableInterruptsHook( NULL );
+
+    TEST_ASSERT_EQUAL( pdTRUE, xMarked );
+    prvAssertYieldedInLoop();
     TEST_ASSERT_EQUAL( 0U, ulTaskLockCountAtYield );
 
     ( void ) taskDATA_GROUP_UNLOCK( &xDataGroupTaskSpinlock );

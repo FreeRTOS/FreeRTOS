@@ -92,7 +92,7 @@ typedef struct tskTaskControlBlock       /* The old naming convention is used to
         UBaseType_t uxPreemptionDisable; /*< Number of times preemption of the task is disabled. The task can be preempted when it is zero. */
     #endif
 
-    #if ( configUSE_TASK_PREEMPTION_DISABLE == 1 )
+    #if ( ( configUSE_TASK_PREEMPTION_DISABLE == 1 ) && ( portUSING_GRANULAR_LOCKS == 1 ) )
         UBaseType_t uxDeferredStateChange; /**< Used to indicate if the task's state change is deferred. */
     #endif
 

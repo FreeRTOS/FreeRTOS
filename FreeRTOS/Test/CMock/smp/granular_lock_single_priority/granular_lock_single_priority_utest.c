@@ -72,10 +72,23 @@
 
 extern volatile BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
 extern volatile TCB_t * pxCurrentTCBs[ configNUMBER_OF_CORES ];
+extern uint32_t xPortCriticalNestingCount[ configNUMBER_OF_CORES ];
 
 /* ===========================  STATIC VARIABLES  =========================== */
 
 static TaskHandle_t xTaskHandles[ configNUMBER_OF_CORES ] = { NULL };
+
+/* The number of loop passes after which a loop that does not end is stopped. */
+#define TEST_LOOP_BOUND    100U
+
+static TCB_t * pxMarkedTCB = NULL;
+static BaseType_t xMarkedCore = -1;
+static BaseType_t xInEntry = pdFALSE;
+static uint32_t ulLoopPasses = 0U;
+static BaseType_t xLoopBoundHit = pdFALSE;
+static BaseType_t xYieldInEntry = pdFALSE;
+static uint32_t ulTCBLockCountAtYield = 0xFFU;
+static uint32_t ulNestingAtYield = 0xFFU;
 
 /* ============================  Unity Fixtures  ============================ */
 
@@ -83,6 +96,14 @@ static TaskHandle_t xTaskHandles[ configNUMBER_OF_CORES ] = { NULL };
 void setUp( void )
 {
     granularLocksSetUp();
+    pxMarkedTCB = NULL;
+    xMarkedCore = -1;
+    xInEntry = pdFALSE;
+    ulLoopPasses = 0U;
+    xLoopBoundHit = pdFALSE;
+    xYieldInEntry = pdFALSE;
+    ulTCBLockCountAtYield = 0xFFU;
+    ulNestingAtYield = 0xFFU;
 }
 
 /*! called after each testcase */
@@ -255,5 +276,116 @@ void test_granular_locks_single_priority_marked_core_yields_on_enable_by_handle(
     prvAssertSwitchedOut( xCore );
     TEST_ASSERT_EQUAL( 0U, pxTCB->uxPreemptionDisable );
     TEST_ASSERT_EQUAL( eRunning, eTaskGetState( xHigher ) );
+    prvAssertNoLowerPriorityTaskRuns( 2 );
+}
+
+/* ==================  Own core mark from an interrupt  ===================== */
+
+/* Starts the scheduler like prvStart() with a task of priority 2 that is
+ * suspended before the start, and resumes that task from an interrupt on the
+ * core of the task under test without yielding. Returns that core. */
+static BaseType_t prvStartAndMarkFromOwnCoreInterrupt( TaskHandle_t * pxHigher )
+{
+    BaseType_t xCore;
+
+    xTaskCreate( vSmpTestTask, "Higher", configMINIMAL_STACK_SIZE, NULL, 2, pxHigher );
+    vTaskSuspend( *pxHigher );
+
+    xCore = prvStart();
+    pxMarkedTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+    xMarkedCore = xCore;
+
+    vFakePortAssertIfInterruptPriorityInvalid_Ignore();
+    vSetCurrentCore( xCore );
+    ( void ) xTaskResumeFromISR( *pxHigher );
+
+    /* Marked to yield with the yield pended, and still running. */
+    TEST_ASSERT_EQUAL( TEST_TASK_SCHEDULED_TO_YIELD, pxMarkedTCB->xTaskRunState );
+    TEST_ASSERT_EQUAL( pdTRUE, xYieldPendings[ xCore ] );
+    TEST_ASSERT_EQUAL( pxMarkedTCB, ( TCB_t * ) pxCurrentTCBs[ xCore ] );
+
+    return xCore;
+}
+
+/* Counts a pass of the loop that the marked task runs, and stops a loop that
+ * does not end after TEST_LOOP_BOUND passes. */
+static void prvCountLoopPass( void )
+{
+    if( ( xInEntry != pdFALSE ) &&
+        ( portGET_CORE_ID() == xMarkedCore ) &&
+        ( pxMarkedTCB->xTaskRunState == TEST_TASK_SCHEDULED_TO_YIELD ) )
+    {
+        ulLoopPasses++;
+
+        if( ulLoopPasses >= TEST_LOOP_BOUND )
+        {
+            xLoopBoundHit = pdTRUE;
+            pxMarkedTCB->xTaskRunState = xMarkedCore;
+        }
+    }
+}
+
+/* Records the first yield inside the entry and stands for the switch: when the
+ * task runs again its run state is its core and the pended yield is done. */
+static void prvYieldInEntry( int cmock_num_calls )
+{
+    ( void ) cmock_num_calls;
+
+    if( ( xInEntry != pdFALSE ) && ( portGET_CORE_ID() == xMarkedCore ) )
+    {
+        if( xYieldInEntry == pdFALSE )
+        {
+            xYieldInEntry = pdTRUE;
+            ulTCBLockCountAtYield = pxMarkedTCB->xTCBSpinlock.uxLockCount;
+            ulNestingAtYield = xPortCriticalNestingCount[ xMarkedCore ];
+        }
+
+        pxMarkedTCB->xTaskRunState = xMarkedCore;
+        xYieldPendings[ xMarkedCore ] = pdFALSE;
+    }
+}
+
+/**
+ * @brief A task that its own core marked to yield from an interrupt, with no
+ * yield interrupt pending, yields in the TCB critical section loop of
+ * vTaskPreemptionDisable( NULL ) with its TCB spinlock released.
+ */
+void test_granular_locks_single_priority_own_core_mark_yields_at_preemption_disable( void )
+{
+    TaskHandle_t xHigher = NULL;
+
+    ( void ) prvStartAndMarkFromOwnCoreInterrupt( &xHigher );
+
+    vFakePortYield_Stub( prvYieldInEntry );
+    vGranularLocksSetEnableInterruptsHook( prvCountLoopPass );
+
+    xInEntry = pdTRUE;
+    vTaskPreemptionDisable( NULL );
+    xInEntry = pdFALSE;
+
+    vGranularLocksSetEnableInterruptsHook( NULL );
+
+    TEST_ASSERT_FALSE_MESSAGE( xLoopBoundHit, "The run state loop did not end" );
+    TEST_ASSERT_EQUAL( pdTRUE, xYieldInEntry );
+    TEST_ASSERT_EQUAL( 0U, ulTCBLockCountAtYield );
+    TEST_ASSERT_EQUAL( 0U, ulNestingAtYield );
+    TEST_ASSERT_EQUAL( 1U, ulLoopPasses );
+
+    vTaskPreemptionEnable( NULL );
+}
+
+/**
+ * @brief A task that its own core marked to yield from an interrupt is switched
+ * out at the tick of another core, without entering the kernel again.
+ */
+void test_granular_locks_single_priority_own_core_mark_switched_at_tick( void )
+{
+    TaskHandle_t xHigher = NULL;
+    BaseType_t xCore = prvStartAndMarkFromOwnCoreInterrupt( &xHigher );
+
+    vSetCurrentCore( ( xCore + 1 ) % configNUMBER_OF_CORES );
+    ( void ) xTaskIncrementTick();
+
+    prvAssertSwitchedOut( xCore );
     prvAssertNoLowerPriorityTaskRuns( 2 );
 }

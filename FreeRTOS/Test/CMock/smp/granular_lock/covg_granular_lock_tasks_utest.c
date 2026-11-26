@@ -446,16 +446,15 @@ void test_granular_locks_tasks_xTaskPriorityInherit_pxMutexHolder_is_NULL( void 
 /**
  * @brief xTaskPriorityDisinherit - Mutex owner is NULL.
  *
- * Return value is pdFALSE.
+ * Return value is pdFALSE. Without a mutex holder there is nothing to
+ * disinherit, so no kernel critical section is entered.
  *
  * <b>Coverage</b>
  * @code{c}
  * BaseType_t xTaskPriorityDisinherit( TaskHandle_t const pxMutexHolder )
  * {
  *     ...
- *     kernelENTER_CRITICAL();
- *     ...
- *     kernelEXIT_CRITICAL();
+ *     if( pxMutexHolder != NULL )
  *     ...
  * }
  * @endcode
@@ -468,14 +467,6 @@ void test_granular_locks_tasks_xTaskPriorityDisinherit_pxMutexHolder_is_NULL( vo
     xTaskTCB.xEventListItem.pvOwner = &xTaskTCB;
     pxCurrentTCBs[ 0 ] = &xTaskTCB;
     xSchedulerRunning = pdTRUE;
-
-    vFakePortDisableInterrupts_ExpectAndReturn( 0 );
-    vFakePortGetSpinlock_Expect( 0, &xTaskSpinlock );
-    vFakePortGetSpinlock_Expect( 0, &xISRSpinlock );
-
-    vFakePortReleaseSpinlock_Expect( 0, &xISRSpinlock );
-    vFakePortReleaseSpinlock_Expect( 0, &xTaskSpinlock );
-    vFakePortEnableInterrupts_Expect();
 
     xReturn = xTaskPriorityDisinherit( NULL );
 
@@ -529,12 +520,15 @@ void test_granular_locks_tasks_vTaskPriorityDisinheritAfterTimeout_pxMutexHolder
  * void TaskHandle_t pvTaskIncrementMutexHeldCount( void )
  * {
  *     ...
- *     kernelENTER_CRITICAL();
+ *     pxTCB = pxCurrentTCB;
  *     ...
- *     kernelEXIT_CRITICAL();
+ *     ( pxTCB->uxMutexesHeld )++;
  *     ...
  * }
  * @endcode
+ *
+ * The caller holds the mutex's queue critical section and only the task writes
+ * its own uxMutexesHeld, so no kernel critical section is entered.
  */
 void test_granular_locks_tasks_pvTaskIncrementMutexHeldCount( void )
 {
@@ -545,17 +539,9 @@ void test_granular_locks_tasks_pvTaskIncrementMutexHeldCount( void )
     pxCurrentTCBs[ 0 ] = &xTaskTCB;
     xSchedulerRunning = pdTRUE;
 
-    vFakePortDisableInterrupts_ExpectAndReturn( 0 );
-    vFakePortGetSpinlock_Expect( 0, &xTaskSpinlock );
-    vFakePortGetSpinlock_Expect( 0, &xISRSpinlock );
-
     /* Get current task TCB with xTaskGetCurrentTaskHandle. */
     ulFakePortSetInterruptMask_ExpectAndReturn( 0 );
     vFakePortClearInterruptMask_Expect( 0 );
-
-    vFakePortReleaseSpinlock_Expect( 0, &xISRSpinlock );
-    vFakePortReleaseSpinlock_Expect( 0, &xTaskSpinlock );
-    vFakePortEnableInterrupts_Expect();
 
     xTaskHandle = pvTaskIncrementMutexHeldCount();
 
@@ -597,6 +583,14 @@ void test_granular_locks_tasks_xTaskIncrementTick_scheduler_suspended( void )
 
     ulFakePortSetInterruptMaskFromISR_ExpectAndReturn( 0x12345678 );
     vFakePortGetSpinlock_Expect( 0, &xISRSpinlock );
+
+    /* The preemption count and yield pending flag of every other core are read
+     * under that core's TCB spinlock. */
+    for( i = 1; i < configNUMBER_OF_CORES; i++ )
+    {
+        vFakePortGetSpinlock_Expect( 0, &( xTaskTCBs[ i ].xTCBSpinlock ) );
+        vFakePortReleaseSpinlock_Expect( 0, &( xTaskTCBs[ i ].xTCBSpinlock ) );
+    }
 
     vFakePortReleaseSpinlock_Expect( 0, &xISRSpinlock );
     vFakePortClearInterruptMaskFromISR_Expect( 0x12345678 );

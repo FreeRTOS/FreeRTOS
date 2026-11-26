@@ -505,3 +505,65 @@ void test_coverage_data_group_lock_own_core_mark_yields( void )
 
     ( void ) taskDATA_GROUP_UNLOCK( &xDataGroupTaskSpinlock );
 }
+
+/* =====================  Tick of another core  ============================= */
+
+static BaseType_t xYieldCoreTarget = -1;
+static uint32_t ulYieldCoreCalls = 0U;
+
+/* Counts the yield requests sent to the core of the task. */
+static void prvCountYieldCore( int xCoreID,
+                               int cmock_num_calls )
+{
+    ( void ) cmock_num_calls;
+
+    if( xCoreID == xYieldCoreTarget )
+    {
+        ulYieldCoreCalls++;
+    }
+}
+
+static void prvTickOnOtherCore( void )
+{
+    const BaseType_t xTickCore = ( xTaskCore + 1 ) % configNUMBER_OF_CORES;
+
+    xYieldCoreTarget = xTaskCore;
+    ulYieldCoreCalls = 0U;
+    vFakePortYieldCore_Stub( prvCountYieldCore );
+
+    vSetCurrentCore( xTickCore );
+    ( void ) xTaskIncrementTick();
+    vSetCurrentCore( xTaskCore );
+}
+
+/**
+ * @brief The tick of another core sends a yield request to the core of a task
+ * that its own core marked to yield from an interrupt, so that the task
+ * switches even if it does not enter the kernel again.
+ */
+void test_coverage_tick_requests_yield_of_own_core_marked_task( void )
+{
+    prvStart();
+    prvMarkFromOwnCoreInterrupt();
+
+    prvTickOnOtherCore();
+
+    TEST_ASSERT_EQUAL( 1U, ulYieldCoreCalls );
+}
+
+/**
+ * @brief The tick of another core does not send a yield request to the core
+ * of a task that its own core marked to yield while the task has preemption
+ * disabled. The yield waits for the preemption enable.
+ */
+void test_coverage_tick_skips_own_core_marked_task_with_preemption_disabled( void )
+{
+    prvStart();
+    pxTestTCB->uxPreemptionDisable = 1U;
+    prvMarkFromOwnCoreInterrupt();
+
+    prvTickOnOtherCore();
+
+    TEST_ASSERT_EQUAL( 0U, ulYieldCoreCalls );
+    pxTestTCB->uxPreemptionDisable = 0U;
+}

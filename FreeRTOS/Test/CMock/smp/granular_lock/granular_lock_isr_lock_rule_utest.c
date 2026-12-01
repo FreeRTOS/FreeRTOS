@@ -109,10 +109,12 @@ static TCB_t * pxHolderTCB = NULL;
 static BaseType_t xHolderCore = -1;
 static uint32_t ulYieldsAtBase = 0U;
 
-/* The task whose blocking take is ended by a delay abort from another core. */
+/* The task whose blocking take is ended from another core, by a delay abort or,
+ * with xWakeByTick, by the ticks of its block time. */
 static TCB_t * pxAbortTCB = NULL;
 static BaseType_t xAbortCore = -1;
 static BaseType_t xAborted = pdFALSE;
+static BaseType_t xWakeByTick = pdFALSE;
 
 /* The stream buffer ISR lock takes. */
 static portSPINLOCK_TYPE * pxWatchedISRSpinlock = NULL;
@@ -201,9 +203,9 @@ static void prvYieldCoreHook( BaseType_t xCoreID )
 }
 
 /* A yield of the calling core. While pxAbortTCB waits on its event list and
- * the calling core holds no kernel lock, the yield switches it out, a task on
- * another core aborts its delay, as a timeout does, and the calling core runs
- * it again. */
+ * the calling core holds no kernel lock, the yield switches it out, another
+ * core aborts its delay or counts the ticks of its block time, and the calling
+ * core runs it again. */
 static void prvYield( int cmock_num_calls )
 {
     const BaseType_t xCore = ( BaseType_t ) portGET_CORE_ID();
@@ -218,7 +220,23 @@ static void prvYield( int cmock_num_calls )
     {
         xAborted = pdTRUE;
         vSetCurrentCore( xAbortCore );
-        TEST_ASSERT_EQUAL( pdPASS, xTaskAbortDelay( pxAbortTCB ) );
+
+        if( xWakeByTick != pdFALSE )
+        {
+            TickType_t xTick;
+
+            for( xTick = 0; xTick < TEST_WAIT_TICKS; xTick++ )
+            {
+                ( void ) xTaskIncrementTick();
+            }
+
+            TEST_ASSERT_NULL( listLIST_ITEM_CONTAINER( &( pxAbortTCB->xEventListItem ) ) );
+            TEST_ASSERT_EQUAL( pdFALSE, pxAbortTCB->ucDelayAborted );
+        }
+        else
+        {
+            TEST_ASSERT_EQUAL( pdPASS, xTaskAbortDelay( pxAbortTCB ) );
+        }
 
         vSetCurrentCore( xCore );
 
@@ -259,6 +277,7 @@ void setUp( void )
     pxAbortTCB = NULL;
     xAbortCore = -1;
     xAborted = pdFALSE;
+    xWakeByTick = pdFALSE;
     pxWatchedISRSpinlock = NULL;
     ulWatchedISRSpinlockTakes = 0U;
 }
@@ -499,6 +518,39 @@ void test_granular_locks_isr_lock_rule_mutex_take_timeout_disinherits_to_waiter(
     TEST_ASSERT_EQUAL( TEST_LOW_WAITER_PRIORITY, pxHolderTCB->uxPriority );
     TEST_ASSERT_EQUAL_PTR( pxHolderTCB, ( ( Queue_t * ) xMutex )->u.xSemaphore.xMutexHolder );
     TEST_ASSERT_NULL( listLIST_ITEM_CONTAINER( &( pxAbortTCB->xEventListItem ) ) );
+    TEST_ASSERT_EQUAL( &( ( ( Queue_t * ) xMutex )->xTasksWaitingToReceive ), listLIST_ITEM_CONTAINER( &( pxLowWaiterTCB->xEventListItem ) ) );
+    TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
+}
+
+/**
+ * @brief A mutex take whose block time passes in ticks, after it raised the
+ * holder's priority, lowers the holder to the highest priority that still
+ * waits, without the kernel task lock in the mutex's critical section.
+ */
+void test_granular_locks_isr_lock_rule_mutex_take_tick_timeout_disinherits_to_waiter( void )
+{
+    const UBaseType_t uxWaiters[] = { TEST_HIGH_WAITER_PRIORITY, TEST_LOW_WAITER_PRIORITY };
+    TCB_t * pxLowWaiterTCB;
+
+    xMutex = xSemaphoreCreateMutex();
+    TEST_ASSERT_NOT_NULL( xMutex );
+    prvStart( uxWaiters, 2U, 1U );
+    pxLowWaiterTCB = ( TCB_t * ) xTaskHandles[ 2 ];
+
+    prvBlockOnMutex( xTaskHandles[ 2 ], xMutex );
+    TEST_ASSERT_EQUAL( TEST_LOW_WAITER_PRIORITY, pxHolderTCB->uxPriority );
+
+    pxAbortTCB = ( TCB_t * ) xTaskHandles[ 1 ];
+    xAbortCore = prvCoreOf( xTaskHandles[ 3 ] );
+    xWakeByTick = pdTRUE;
+    pxRuleQueue = ( Queue_t * ) xMutex;
+    vSetCurrentCore( prvCoreOf( xTaskHandles[ 1 ] ) );
+    TEST_ASSERT_EQUAL( errQUEUE_EMPTY, xSemaphoreTake( xMutex, TEST_WAIT_TICKS ) );
+
+    TEST_ASSERT_EQUAL( pdTRUE, xAborted );
+    TEST_ASSERT_EQUAL( 0U, ulRuleBreaks );
+    TEST_ASSERT_EQUAL( TEST_LOW_WAITER_PRIORITY, pxHolderTCB->uxPriority );
+    TEST_ASSERT_EQUAL_PTR( pxHolderTCB, ( ( Queue_t * ) xMutex )->u.xSemaphore.xMutexHolder );
     TEST_ASSERT_EQUAL( &( ( ( Queue_t * ) xMutex )->xTasksWaitingToReceive ), listLIST_ITEM_CONTAINER( &( pxLowWaiterTCB->xEventListItem ) ) );
     TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
 }

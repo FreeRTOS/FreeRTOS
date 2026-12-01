@@ -150,3 +150,24 @@ void test_granular_locks_lock_order_check_off( void )
 
     TEST_ASSERT_EQUAL_UINT32( 0U, ulTasksAssertFailures );
 }
+
+/**
+ * @brief With the check off, the kernel critical section inside a data group
+ * critical section does not assert.
+ */
+void test_granular_locks_kernel_critical_in_data_group_critical_check_off( void )
+{
+    portSPINLOCK_TYPE xTaskLock = portINIT_SPINLOCK_STATIC;
+    portSPINLOCK_TYPE xISRLock = portINIT_SPINLOCK_STATIC;
+    BaseType_t xCore = prvStart();
+
+    TEST_ASSERT_EQUAL( 0, configCHECK_DATA_GROUP_LOCK_ORDER );
+
+    vSetCurrentCore( xCore );
+    taskDATA_GROUP_ENTER_CRITICAL( &xTaskLock, &xISRLock );
+    vTaskEnterCritical();
+    vTaskExitCritical();
+    taskDATA_GROUP_EXIT_CRITICAL( &xTaskLock, &xISRLock );
+
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulTasksAssertFailures );
+}

@@ -404,7 +404,7 @@ void test_granular_locks_isr_lock_rule_mutex_give_disinherits_outside_section( v
     TEST_ASSERT_EQUAL( TEST_HOLDER_PRIORITY, pxHolderTCB->uxPriority );
     TEST_ASSERT_EQUAL( 0U, pxHolderTCB->uxMutexesHeld );
     TEST_ASSERT_NULL( ( ( Queue_t * ) xMutex )->u.xSemaphore.xMutexHolder );
-    TEST_ASSERT_GREATER_OR_EQUAL( 1U, ulYieldsAtBase );
+    TEST_ASSERT_EQUAL( 1U, ulYieldsAtBase );
     prvAssertWoken( xTaskHandles[ 1 ] );
     TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
 }
@@ -445,7 +445,7 @@ void test_granular_locks_isr_lock_rule_mutex_give_second_mutex_keeps_inherited( 
     TEST_ASSERT_EQUAL( 0U, ulRuleBreaks );
     TEST_ASSERT_EQUAL( TEST_HOLDER_PRIORITY, pxHolderTCB->uxPriority );
     TEST_ASSERT_EQUAL( 0U, pxHolderTCB->uxMutexesHeld );
-    TEST_ASSERT_GREATER_OR_EQUAL( 1U, ulYieldsAtBase );
+    TEST_ASSERT_EQUAL( 1U, ulYieldsAtBase );
     TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
 }
 

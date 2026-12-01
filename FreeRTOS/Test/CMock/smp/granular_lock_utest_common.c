@@ -78,6 +78,7 @@ typedef enum eStateChangeOperation
 
 /* ===========================  EXTERN VARIABLES  =========================== */
 extern portSPINLOCK_TYPE xTaskSpinlock;
+extern volatile BaseType_t xSchedulerSuspendedFromCore;
 extern portSPINLOCK_TYPE xISRSpinlock;
 
 /* ===========================  GLOBAL VARIABLES  =========================== */
@@ -389,6 +390,10 @@ void granularLocksSetUp( void )
     xISRSpinlock.xOwnerCore = -1;
 
     xReturnOnSpin = pdFALSE;
+
+    /* A test that fails in a suspension does not resume the scheduler, and the
+     * owner core would remain for the next test. */
+    xSchedulerSuspendedFromCore = -1;
 
     uint32_t i;
 

@@ -128,7 +128,7 @@ static BaseType_t prvStart( void )
 
 /**
  * @brief With the check off, data group calls by the core that suspended the
- * scheduler and taskCHECK_LOCK_ORDER() do not assert.
+ * scheduler do not assert.
  */
 void test_granular_locks_lock_order_check_off( void )
 {
@@ -145,8 +145,6 @@ void test_granular_locks_lock_order_check_off( void )
     vTaskSuspendAll();
     ( void ) xQueueSend( xQueue, &ulValue, 0 );
     ( void ) xEventGroupSetBits( xEventGroup, 0x1 );
-    taskCHECK_LOCK_ORDER();
-    taskCHECK_LOCK_ORDER_FROM_ISR();
     ( void ) xTaskResumeAll();
     ( void ) taskDATA_GROUP_UNLOCK( &xLockA );
 

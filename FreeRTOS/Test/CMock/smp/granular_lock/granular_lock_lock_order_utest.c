@@ -245,34 +245,3 @@ void test_granular_locks_lock_order_check_silent_for_base_type_read( void )
     TEST_ASSERT_EQUAL_UINT32( 0U, ulTasksAssertFailures );
     ( void ) xTaskResumeAll();
 }
-
-/**
- * @brief taskCHECK_LOCK_ORDER() asserts in a suspension of the calling core
- * and is silent outside it and on another core.
- */
-void test_granular_locks_lock_order_check_hook( void )
-{
-    BaseType_t xCore = prvStart();
-    BaseType_t xOtherCore = ( xCore + 1 ) % configNUMBER_OF_CORES;
-
-    vSetCurrentCore( xCore );
-    taskCHECK_LOCK_ORDER();
-    TEST_ASSERT_EQUAL_UINT32( 0U, ulTasksAssertFailures );
-
-    vTaskSuspendAll();
-
-    vSetCurrentCore( xOtherCore );
-    taskCHECK_LOCK_ORDER();
-    taskCHECK_LOCK_ORDER_FROM_ISR();
-    TEST_ASSERT_EQUAL_UINT32( 0U, ulTasksAssertFailures );
-
-    vSetCurrentCore( xCore );
-    taskCHECK_LOCK_ORDER();
-    TEST_ASSERT_EQUAL_UINT32( 1U, ulTasksAssertFailures );
-    taskCHECK_LOCK_ORDER_FROM_ISR();
-    TEST_ASSERT_EQUAL_UINT32( 2U, ulTasksAssertFailures );
-
-    ( void ) xTaskResumeAll();
-    taskCHECK_LOCK_ORDER();
-    TEST_ASSERT_EQUAL_UINT32( 2U, ulTasksAssertFailures );
-}

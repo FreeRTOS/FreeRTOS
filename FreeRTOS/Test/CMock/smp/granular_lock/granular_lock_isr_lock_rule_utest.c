@@ -82,6 +82,7 @@ extern volatile TCB_t * pxCurrentTCBs[ configNUMBER_OF_CORES ];
 extern portSPINLOCK_TYPE xTaskSpinlock;
 extern portSPINLOCK_TYPE xISRSpinlock;
 extern UBaseType_t uxDataGroupCriticalNesting[ configNUMBER_OF_CORES ];
+extern volatile BaseType_t xSchedulerSuspendedFromCore;
 
 /* ===========================  STATIC VARIABLES  =========================== */
 
@@ -96,6 +97,11 @@ static StreamBufferHandle_t xStreamBuffer = NULL;
 /* The failed assertions since the last reset, and those in tasks.c. */
 static uint32_t ulAssertFailures = 0U;
 static uint32_t ulTasksAssertFailures = 0U;
+
+/* Whether prvEnterCriticalOnAssert() runs, and the failed assertions while it
+ * runs. */
+static BaseType_t xInAssertHook = pdFALSE;
+static uint32_t ulRecursiveAsserts = 0U;
 
 /* The queue whose ISR lock the rule hook watches, the kernel task lock takes
  * while the taking core owns that ISR lock, and all kernel task lock takes. */
@@ -141,6 +147,32 @@ static void prvCountAssertFailures( bool x,
         if( strstr( file, "tasks.c" ) != NULL )
         {
             ulTasksAssertFailures++;
+        }
+    }
+}
+
+/* Counts a failed assertion, then enters and exits a kernel critical section,
+ * as an assert function that prints does. A failed assertion inside that
+ * section is counted as recursive and does not enter the section again. */
+static void prvEnterCriticalOnAssert( bool x,
+                                      char * file,
+                                      int line,
+                                      int cmock_num_calls )
+{
+    prvCountAssertFailures( x, file, line, cmock_num_calls );
+
+    if( x == false )
+    {
+        if( xInAssertHook != pdFALSE )
+        {
+            ulRecursiveAsserts++;
+        }
+        else
+        {
+            xInAssertHook = pdTRUE;
+            vTaskEnterCritical();
+            vTaskExitCritical();
+            xInAssertHook = pdFALSE;
         }
     }
 }
@@ -268,6 +300,8 @@ void setUp( void )
     xStreamBuffer = NULL;
     ulAssertFailures = 0U;
     ulTasksAssertFailures = 0U;
+    xInAssertHook = pdFALSE;
+    ulRecursiveAsserts = 0U;
     pxRuleQueue = NULL;
     ulRuleBreaks = 0U;
     ulTaskLockTakes = 0U;
@@ -641,6 +675,49 @@ void test_granular_locks_isr_lock_rule_assert_kernel_critical_in_data_group_crit
     TEST_ASSERT_EQUAL( 1U, ulAssertFailures );
     TEST_ASSERT_EQUAL( 1U, ulTasksAssertFailures );
     TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
+}
+
+/**
+ * @brief An assert function that enters a kernel critical section after the
+ * check fails does not fail the check again, and the count of the data group
+ * critical section is kept.
+ */
+void test_granular_locks_isr_lock_rule_assert_hook_enters_critical( void )
+{
+    Queue_t * pxQueue;
+
+    prvStartWithTwoDataGroups();
+    pxQueue = ( Queue_t * ) xMutex;
+    vFakeAssert_StubWithCallback( prvEnterCriticalOnAssert );
+
+    taskDATA_GROUP_ENTER_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
+    vTaskEnterCritical();
+    TEST_ASSERT_EQUAL( 1U, uxDataGroupCriticalNesting[ xHolderCore ] );
+    vTaskExitCritical();
+    taskDATA_GROUP_EXIT_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
+
+    TEST_ASSERT_EQUAL( 0U, ulRecursiveAsserts );
+    TEST_ASSERT_EQUAL( 1U, ulAssertFailures );
+    TEST_ASSERT_EQUAL( 1U, ulTasksAssertFailures );
+    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
+}
+
+/**
+ * @brief vTaskResetState() clears the data group critical section count of
+ * every core and the core of the suspension, which a test that fails in a data
+ * group critical section or in a suspension leaves behind.
+ */
+void test_granular_locks_isr_lock_rule_reset_state_clears_nesting( void )
+{
+    const BaseType_t xCore = configNUMBER_OF_CORES - 1;
+
+    uxDataGroupCriticalNesting[ xCore ] = 1U;
+    xSchedulerSuspendedFromCore = xCore;
+
+    vTaskResetState();
+
+    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xCore ] );
+    TEST_ASSERT_EQUAL( -1, xSchedulerSuspendedFromCore );
 }
 
 /**

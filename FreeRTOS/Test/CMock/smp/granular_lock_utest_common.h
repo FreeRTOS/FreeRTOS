@@ -64,6 +64,11 @@ void vGranularLocksSetEnableInterruptsHook( void ( * pxHook )( void ) );
 void vGranularLocksSetGetSpinlockHook( void ( * pxHook )( BaseType_t xCoreID,
                                                           portSPINLOCK_TYPE * pxSpinlock ) );
 
+/* Calls pxHook at the start of every portYIELD_CORE(), with the core asked to
+ * yield, before the yield is performed or pended. A NULL hook removes it. The
+ * setup function removes the hook before each test. */
+void vGranularLocksSetYieldCoreHook( void ( * pxHook )( BaseType_t xCoreID ) );
+
 /* ==========================  Helper functions =========================== */
 
 /**

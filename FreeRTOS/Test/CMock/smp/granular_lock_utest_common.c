@@ -267,11 +267,23 @@ static void vFakePortGetSpinlock_failure_callback( BaseType_t xCoreID,
     }
 }
 
+static void ( * pxYieldCoreHook )( BaseType_t xCoreID ) = NULL;
+
+void vGranularLocksSetYieldCoreHook( void ( * pxHook )( BaseType_t xCoreID ) )
+{
+    pxYieldCoreHook = pxHook;
+}
+
 static void vFakePortYieldCore_callback( int xCoreID,
                                          int cmock_num_calls )
 {
     BaseType_t xCoreInCritical = pdFALSE;
     BaseType_t xPreviousCoreId;
+
+    if( pxYieldCoreHook != NULL )
+    {
+        pxYieldCoreHook( ( BaseType_t ) xCoreID );
+    }
 
     /* Check if the lock is acquired by any core. */
     if( ( xTaskSpinlock.uxLockCount != 0U ) || ( xISRSpinlock.uxLockCount != 0U ) )
@@ -431,6 +443,7 @@ void granularLocksSetUp( void )
     pxDisableInterruptsHook = NULL;
     pxGetSpinlockHook = NULL;
     pxEnableInterruptsHook = NULL;
+    pxYieldCoreHook = NULL;
     vFakePortDisableInterrupts_StopIgnore();
     vFakePortDisableInterrupts_Stub( vFakePortDisableInterrupts_callback );
     vFakePortEnableInterrupts_StopIgnore();

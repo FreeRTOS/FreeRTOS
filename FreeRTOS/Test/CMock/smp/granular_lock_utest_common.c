@@ -407,6 +407,12 @@ void granularLocksSetUp( void )
      * owner core would remain for the next test. */
     xSchedulerSuspendedFromCore = -1;
 
+    #if ( configCHECK_DATA_GROUP_LOCK_ORDER == 1 )
+        /* A test that fails in a data group critical section does not exit it,
+         * and the count of the core would remain for the next test. */
+        memset( uxDataGroupCriticalNesting, 0, sizeof( uxDataGroupCriticalNesting ) );
+    #endif
+
     uint32_t i;
 
     for( i = 0; i < configNUMBER_OF_CORES; i++ )

@@ -81,6 +81,7 @@ extern void vFakePortYieldStubCallback( int cmock_num_calls );
 extern volatile TCB_t * pxCurrentTCBs[ configNUMBER_OF_CORES ];
 extern portSPINLOCK_TYPE xTaskSpinlock;
 extern portSPINLOCK_TYPE xISRSpinlock;
+extern UBaseType_t uxDataGroupCriticalNesting[ configNUMBER_OF_CORES ];
 
 /* ===========================  STATIC VARIABLES  =========================== */
 
@@ -92,8 +93,9 @@ static SemaphoreHandle_t xMutex = NULL;
 static SemaphoreHandle_t xSecondMutex = NULL;
 static StreamBufferHandle_t xStreamBuffer = NULL;
 
-/* The failed assertions since the last reset. */
+/* The failed assertions since the last reset, and those in tasks.c. */
 static uint32_t ulAssertFailures = 0U;
+static uint32_t ulTasksAssertFailures = 0U;
 
 /* The queue whose ISR lock the rule hook watches, the kernel task lock takes
  * while the taking core owns that ISR lock, and all kernel task lock takes. */
@@ -127,13 +129,17 @@ static void prvCountAssertFailures( bool x,
                                     int line,
                                     int cmock_num_calls )
 {
-    ( void ) file;
     ( void ) line;
     ( void ) cmock_num_calls;
 
     if( x == false )
     {
         ulAssertFailures++;
+
+        if( strstr( file, "tasks.c" ) != NULL )
+        {
+            ulTasksAssertFailures++;
+        }
     }
 }
 
@@ -243,6 +249,7 @@ void setUp( void )
     xSecondMutex = NULL;
     xStreamBuffer = NULL;
     ulAssertFailures = 0U;
+    ulTasksAssertFailures = 0U;
     pxRuleQueue = NULL;
     ulRuleBreaks = 0U;
     ulTaskLockTakes = 0U;
@@ -545,4 +552,130 @@ void test_granular_locks_isr_lock_rule_stream_buffer_reset_from_isr_takes_buffer
     TEST_ASSERT_EQUAL( 1U, ulWatchedISRSpinlockTakes );
     TEST_ASSERT_EQUAL( 0U, xStreamBufferBytesAvailable( xStreamBuffer ) );
     TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
+}
+
+/* Creates xMutex and xSecondMutex, whose locks the assert cases take as two data
+ * groups, and starts the scheduler. */
+static void prvStartWithTwoDataGroups( void )
+{
+    xMutex = xSemaphoreCreateMutex();
+    xSecondMutex = xSemaphoreCreateMutex();
+    TEST_ASSERT_NOT_NULL( xMutex );
+    TEST_ASSERT_NOT_NULL( xSecondMutex );
+    prvStart( NULL, 0U, 0U );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutex ) );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xSecondMutex ) );
+    ulAssertFailures = 0U;
+    ulTasksAssertFailures = 0U;
+}
+
+/**
+ * @brief The kernel critical section asserts inside a data group critical
+ * section.
+ */
+void test_granular_locks_isr_lock_rule_assert_kernel_critical_in_data_group_critical( void )
+{
+    Queue_t * pxQueue;
+
+    prvStartWithTwoDataGroups();
+    pxQueue = ( Queue_t * ) xMutex;
+
+    taskDATA_GROUP_ENTER_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
+    TEST_ASSERT_EQUAL( 1U, uxDataGroupCriticalNesting[ xHolderCore ] );
+    vTaskEnterCritical();
+    vTaskExitCritical();
+    taskDATA_GROUP_EXIT_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
+
+    TEST_ASSERT_EQUAL( 1U, ulAssertFailures );
+    TEST_ASSERT_EQUAL( 1U, ulTasksAssertFailures );
+    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
+}
+
+/**
+ * @brief The kernel critical section still asserts in the outer of two nested
+ * data group critical sections after the inner one exits.
+ */
+void test_granular_locks_isr_lock_rule_assert_kernel_critical_after_inner_data_group_exit( void )
+{
+    Queue_t * pxOuter;
+    Queue_t * pxInner;
+
+    prvStartWithTwoDataGroups();
+    pxOuter = ( Queue_t * ) xMutex;
+    pxInner = ( Queue_t * ) xSecondMutex;
+
+    taskDATA_GROUP_ENTER_CRITICAL( &( pxOuter->xTaskSpinlock ), &( pxOuter->xISRSpinlock ) );
+    taskDATA_GROUP_ENTER_CRITICAL( &( pxInner->xTaskSpinlock ), &( pxInner->xISRSpinlock ) );
+    TEST_ASSERT_EQUAL( 2U, uxDataGroupCriticalNesting[ xHolderCore ] );
+    taskDATA_GROUP_EXIT_CRITICAL( &( pxInner->xTaskSpinlock ), &( pxInner->xISRSpinlock ) );
+    vTaskEnterCritical();
+    vTaskExitCritical();
+    taskDATA_GROUP_EXIT_CRITICAL( &( pxOuter->xTaskSpinlock ), &( pxOuter->xISRSpinlock ) );
+
+    TEST_ASSERT_EQUAL( 1U, ulAssertFailures );
+    TEST_ASSERT_EQUAL( 1U, ulTasksAssertFailures );
+    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
+}
+
+/**
+ * @brief The kernel critical section does not assert inside a data group lock,
+ * which holds only the task lock with interrupts enabled.
+ */
+void test_granular_locks_isr_lock_rule_no_assert_kernel_critical_in_data_group_lock( void )
+{
+    Queue_t * pxQueue;
+
+    prvStartWithTwoDataGroups();
+    pxQueue = ( Queue_t * ) xMutex;
+
+    taskDATA_GROUP_LOCK( &( pxQueue->xTaskSpinlock ) );
+    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
+    vTaskEnterCritical();
+    vTaskExitCritical();
+    ( void ) taskDATA_GROUP_UNLOCK( &( pxQueue->xTaskSpinlock ) );
+
+    TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
+}
+
+/**
+ * @brief The kernel ISR critical section does not assert inside a data group
+ * critical section from an interrupt, and the section is counted.
+ */
+void test_granular_locks_isr_lock_rule_no_assert_kernel_isr_critical_in_data_group_critical_from_isr( void )
+{
+    Queue_t * pxQueue;
+    UBaseType_t uxDataGroupStatus;
+    UBaseType_t uxKernelStatus;
+
+    prvStartWithTwoDataGroups();
+    pxQueue = ( Queue_t * ) xMutex;
+
+    taskDATA_GROUP_ENTER_CRITICAL_FROM_ISR( &( pxQueue->xISRSpinlock ), &uxDataGroupStatus );
+    TEST_ASSERT_EQUAL( 1U, uxDataGroupCriticalNesting[ xHolderCore ] );
+    uxKernelStatus = taskENTER_CRITICAL_FROM_ISR();
+    taskEXIT_CRITICAL_FROM_ISR( uxKernelStatus );
+    taskDATA_GROUP_EXIT_CRITICAL_FROM_ISR( uxDataGroupStatus, &( pxQueue->xISRSpinlock ) );
+
+    TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
+    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
+}
+
+/**
+ * @brief The kernel critical section does not assert after a data group
+ * critical section exits.
+ */
+void test_granular_locks_isr_lock_rule_no_assert_kernel_critical_after_data_group_exit( void )
+{
+    Queue_t * pxQueue;
+
+    prvStartWithTwoDataGroups();
+    pxQueue = ( Queue_t * ) xMutex;
+
+    taskDATA_GROUP_ENTER_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
+    taskDATA_GROUP_EXIT_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
+    vTaskEnterCritical();
+    vTaskExitCritical();
+
+    TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
+    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
 }

@@ -231,10 +231,12 @@ void test_granular_locks_lock_order_check_silent_on_other_core( void )
 }
 
 /**
- * @brief A queue read that uses the port's base type critical section takes
- * no data group lock, so it cannot close the cycle and does not assert.
+ * @brief A queue read in a suspension asserts only if the port keeps the
+ * default base type critical section, which granular locks replace by the
+ * queue's data group critical section. A port that defines its own takes no
+ * data group lock, so the read cannot close the cycle and does not assert.
  */
-void test_granular_locks_lock_order_check_silent_for_base_type_read( void )
+void test_granular_locks_lock_order_check_base_type_read( void )
 {
     QueueHandle_t xQueue = xQueueCreate( 2, sizeof( uint32_t ) );
     BaseType_t xCore = prvStart();
@@ -242,6 +244,6 @@ void test_granular_locks_lock_order_check_silent_for_base_type_read( void )
     vSetCurrentCore( xCore );
     vTaskSuspendAll();
     ( void ) uxQueueMessagesWaiting( xQueue );
-    TEST_ASSERT_EQUAL_UINT32( 0U, ulTasksAssertFailures );
+    TEST_ASSERT_EQUAL_UINT32( portBASE_TYPE_CRITICAL_IS_DEFAULT, ulTasksAssertFailures );
     ( void ) xTaskResumeAll();
 }

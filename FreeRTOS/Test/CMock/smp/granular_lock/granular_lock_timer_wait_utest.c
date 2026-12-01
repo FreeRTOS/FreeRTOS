@@ -632,6 +632,7 @@ void test_granular_locks_timer_wait_lock_order( void )
     TEST_ASSERT_EQUAL( pdTRUE, xAssertInTasks[ 1 ] );
     lCheckLines[ 0 ] = lAssertLines[ 0 ];
     lCheckLines[ 1 ] = lAssertLines[ 1 ];
+    TEST_ASSERT_NOT_EQUAL( lCheckLines[ 0 ], lCheckLines[ 1 ] );
 
     for( i = 1; i < ulAssertFailures; i++ )
     {

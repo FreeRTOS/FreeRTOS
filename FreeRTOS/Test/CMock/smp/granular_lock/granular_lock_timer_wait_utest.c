@@ -83,6 +83,8 @@ extern volatile BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
 extern volatile UBaseType_t uxSchedulerSuspended;
 extern List_t xSuspendedTaskList;
 extern List_t xPendingReadyList;
+extern List_t xTasksWaitingTermination;
+extern portSPINLOCK_TYPE xTaskSpinlock;
 
 /* ===========================  STATIC VARIABLES  =========================== */
 
@@ -111,6 +113,10 @@ static BaseType_t xHookCore = -1;
 /* The queue lock state that the record hook saw in the suspension. */
 static BaseType_t xSawLockedInSuspension = pdFALSE;
 static int8_t cLastRxLockInSuspension = TEST_QUEUE_UNLOCKED;
+
+/* Whether prvDeferStateChangeHook() deletes the waiting task instead of
+ * suspending it. */
+static BaseType_t xHookDeletes = pdFALSE;
 
 /* The interrupt mask level of each simulated core, for the FromISR mask fakes
  * of this file. */
@@ -190,6 +196,7 @@ void setUp( void )
     xHookCore = -1;
     xSawLockedInSuspension = pdFALSE;
     cLastRxLockInSuspension = TEST_QUEUE_UNLOCKED;
+    xHookDeletes = pdFALSE;
     pxWaitingTCB = NULL;
     xWaitingCore = -1;
     ulYieldsAfterSwitchOut = 0U;
@@ -199,6 +206,7 @@ void setUp( void )
 void tearDown( void )
 {
     vGranularLocksSetDisableInterruptsHook( NULL );
+    vGranularLocksSetGetSpinlockHook( NULL );
     granularLocksTearDown();
 }
 
@@ -342,6 +350,81 @@ static void prvSendFromISRAfterPlacementHook( void )
         TEST_ASSERT_EQUAL( pdFALSE, xWoken );
         TEST_ASSERT_EQUAL( TEST_QUEUE_LOCKED_UNMODIFIED + 1, pxQueue->cTxLock );
         vSetCurrentCore( xCallingCore );
+    }
+}
+
+/* When the core of pxWaitingTCB is about to take the kernel task lock with
+ * xHookQueue locked and the scheduler not suspended, which the wait does in
+ * vTaskSuspendAll(), suspends or deletes pxWaitingTCB from xHookCore. The queue lock
+ * disables preemption of the task, so the state change is deferred until
+ * preemption is enabled again. */
+static void prvDeferStateChangeHook( BaseType_t xCoreID,
+                                     portSPINLOCK_TYPE * pxSpinlock )
+{
+    Queue_t * pxQueue = ( Queue_t * ) xHookQueue;
+
+    if( ( xHookCalled == pdFALSE ) && ( pxSpinlock == &xTaskSpinlock ) &&
+        ( xCoreID == xWaitingCore ) && ( uxSchedulerSuspended == 0U ) &&
+        ( pxQueue->cRxLock != TEST_QUEUE_UNLOCKED ) )
+    {
+        xHookCalled = pdTRUE;
+        TEST_ASSERT_NOT_EQUAL( 0U, pxWaitingTCB->uxPreemptionDisable );
+        vSetCurrentCore( xHookCore );
+
+        if( xHookDeletes != pdFALSE )
+        {
+            vTaskDelete( pxWaitingTCB );
+        }
+        else
+        {
+            vTaskSuspend( pxWaitingTCB );
+        }
+
+        TEST_ASSERT_NOT_EQUAL( 0U, pxWaitingTCB->uxDeferredStateChange );
+        TEST_ASSERT_EQUAL_PTR( pxWaitingTCB, pxCurrentTCBs[ xCoreID ] );
+        vSetCurrentCore( xCoreID );
+    }
+}
+
+/* Runs the wait on an empty queue with prvDeferStateChangeHook(), and checks
+ * that the wait ends with the deferred state change done, with the scheduler
+ * running, the queue unlocked and no failed assertion. */
+static void prvWaitWithDeferredStateChange( BaseType_t xDeletes )
+{
+    QueueHandle_t xQueue = xQueueCreate( 2, sizeof( uint32_t ) );
+    Queue_t * pxQueue = ( Queue_t * ) xQueue;
+    BaseType_t xCore = prvStart( TEST_TICK_COUNT );
+    TCB_t * pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+
+    xHookQueue = xQueue;
+    xHookCore = ( xCore + 1 ) % configNUMBER_OF_CORES;
+    xHookDeletes = xDeletes;
+    pxWaitingTCB = pxTCB;
+    xWaitingCore = xCore;
+    vGranularLocksSetGetSpinlockHook( prvDeferStateChangeHook );
+    vQueueWaitForMessageRestrictedFromTime( xQueue, xTickCount, TEST_WAIT_TICKS, pdFALSE );
+    vGranularLocksSetGetSpinlockHook( NULL );
+
+    TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
+
+    /* A failure here reports the line of the first failed assertion. */
+    TEST_ASSERT_EQUAL_INT( 0, ( ulAssertFailures != 0U ) ? lAssertLines[ 0 ] : 0 );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulAssertFailures );
+    TEST_ASSERT_EQUAL( 0U, uxSchedulerSuspended );
+    TEST_ASSERT_EQUAL( TEST_QUEUE_UNLOCKED, pxQueue->cRxLock );
+    TEST_ASSERT_EQUAL( TEST_QUEUE_UNLOCKED, pxQueue->cTxLock );
+    TEST_ASSERT_NOT_EQUAL( pxTCB, pxCurrentTCBs[ xCore ] );
+    TEST_ASSERT_NULL( listLIST_ITEM_CONTAINER( &( pxTCB->xEventListItem ) ) );
+    TEST_ASSERT_EQUAL( 0U, pxTCB->uxPreemptionDisable );
+
+    if( xDeletes != pdFALSE )
+    {
+        TEST_ASSERT_EQUAL_PTR( &xTasksWaitingTermination, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
+    }
+    else
+    {
+        TEST_ASSERT_EQUAL_PTR( &xSuspendedTaskList, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
+        TEST_ASSERT_EQUAL( 0U, pxTCB->uxDeferredStateChange );
     }
 }
 
@@ -598,6 +681,24 @@ void test_granular_locks_timer_wait_queue_isr_send_after_placement( void )
     TEST_ASSERT_EQUAL( TEST_QUEUE_UNLOCKED, pxQueue->cTxLock );
     TEST_ASSERT_EQUAL( 0U, uxSchedulerSuspended );
     TEST_ASSERT_EQUAL_UINT32( 0U, ulAssertFailures );
+}
+
+/**
+ * @brief A suspension of the task that another core requests while the queue
+ * is locked is deferred, and the wait does it after the scheduler is resumed.
+ */
+void test_granular_locks_timer_wait_queue_deferred_suspension( void )
+{
+    prvWaitWithDeferredStateChange( pdFALSE );
+}
+
+/**
+ * @brief A deletion of the task that another core requests while the queue is
+ * locked is deferred, and the wait does it after the scheduler is resumed.
+ */
+void test_granular_locks_timer_wait_queue_deferred_deletion( void )
+{
+    prvWaitWithDeferredStateChange( pdTRUE );
 }
 
 /**

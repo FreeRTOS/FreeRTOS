@@ -280,7 +280,7 @@ void test_granular_locks_queue_unlock_wakes_sender_after_isr_receive( void )
      * unlocks the queue. */
     vSetCurrentCore( xCallerCore );
     vGranularLocksSetDisableInterruptsHook( prvReceiveFromISRWhileLockedHook );
-    vQueueWaitForMessageRestricted( xQueue, 10, pdFALSE );
+    vQueueWaitForMessageRestrictedFromTime( xQueue, xTaskGetTickCount(), 10, pdFALSE );
     vGranularLocksSetDisableInterruptsHook( NULL );
 
     TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );

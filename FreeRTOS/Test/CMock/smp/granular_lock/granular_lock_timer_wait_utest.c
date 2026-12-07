@@ -702,13 +702,10 @@ void test_granular_locks_timer_wait_queue_deferred_deletion( void )
 }
 
 /**
- * @brief The wait that the timer task used before, in a suspension, takes the
- * timer queue lock after the kernel's, and the lock order check asserts. The
- * wait from the time read takes the queue lock first and does not.
- *
- * The lines of the check are taken from a data group lock and a data group
- * critical section in a suspension, and every assert of the old wait must be
- * on one of them.
+ * @brief A data group lock and a data group critical section taken in a
+ * suspension take a lock after the kernel's, and the lock order check asserts
+ * on both. The wait from the time read takes the queue lock before it suspends
+ * the scheduler, and does not assert.
  */
 void test_granular_locks_timer_wait_lock_order( void )
 {
@@ -741,15 +738,7 @@ void test_granular_locks_timer_wait_lock_order( void )
     }
 
     ulAssertFailures = 0U;
-    vTaskSuspendAll();
-    vQueueWaitForMessageRestricted( xQueue, TEST_WAIT_TICKS, pdFALSE );
-    TEST_ASSERT_NOT_EQUAL( 0U, ulAssertFailures );
-    TEST_ASSERT_TRUE( ulAssertFailures <= TEST_MAX_ASSERTS );
-
-    for( i = 0; i < ulAssertFailures; i++ )
-    {
-        TEST_ASSERT_TRUE( prvAssertOnLines( i, lCheckLines, 2 ) );
-    }
-
-    ( void ) xTaskResumeAll();
+    vQueueWaitForMessageRestrictedFromTime( xQueue, xTaskGetTickCount(), TEST_WAIT_TICKS, pdFALSE );
+    TEST_ASSERT_EQUAL_INT( 0, ( ulAssertFailures != 0U ) ? lAssertLines[ 0 ] : 0 );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulAssertFailures );
 }

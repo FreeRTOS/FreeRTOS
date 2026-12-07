@@ -385,8 +385,9 @@ void test_granular_locks_queue_receive_from_isr_wakes_waiting_sender( void )
  * @brief An item that an interrupt adds while a task holds the queue locked
  * wakes the highest priority waiting task when the queue is unlocked.
  *
- * vQueueWaitForMessageRestricted() locks the queue, places the calling task on
- * the event list and unlocks the queue, all in one call. The hook sends from
+ * vQueueWaitForMessageRestrictedFromTime(), the timer task wait of granular
+ * locks, locks the queue, places the calling task on the event list and
+ * unlocks the queue, all in one call. The hook sends from
  * an interrupt on another core while the queue is locked, which only counts
  * the item in cTxLock. The unlock then wakes the waiting task of priority 2
  * that was already on the list, and the calling task stays on it.
@@ -413,7 +414,7 @@ void test_granular_locks_queue_unlock_wakes_receiver_after_isr_send( void )
     pxCaller = ( TCB_t * ) pxCurrentTCBs[ xCallerCore ];
 
     vGranularLocksSetDisableInterruptsHook( prvSendFromISRWhileLockedHook );
-    vQueueWaitForMessageRestricted( xQueue, 10, pdFALSE );
+    vQueueWaitForMessageRestrictedFromTime( xQueue, xTaskGetTickCount(), 10, pdFALSE );
     vGranularLocksSetDisableInterruptsHook( NULL );
 
     TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );

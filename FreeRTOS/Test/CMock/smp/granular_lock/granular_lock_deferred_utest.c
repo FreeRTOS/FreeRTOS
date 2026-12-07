@@ -129,39 +129,33 @@ int suiteTearDown( int numFailures )
 
 /* ===========================  Helper functions  =========================== */
 
-/* Runs eHookAction for xHookTask on xHookCore once, at the first interrupt
- * disable after xHookTask enabled preemption with a deferred suspension still
- * recorded. That is the start of the dispatch of the deferred suspension. */
-static void prvResumeFromOtherCoreHook( void )
+/* Runs eHookAction for xHookTask on xHookCore. The enable path reads and
+ * carries out the deferred request in one kernel critical section, so another
+ * core's resume or deletion runs before that section or after it, and the
+ * cases call this at one of those two points. */
+static void prvRunHookAction( void )
 {
-    TCB_t * pxTCB = ( TCB_t * ) xHookTask;
+    BaseType_t xCallingCore = ( BaseType_t ) portGET_CORE_ID();
 
-    if( ( xHookCalled == pdFALSE ) &&
-        ( pxTCB->uxPreemptionDisable == 0U ) &&
-        ( ( pxTCB->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION ) != 0U ) )
+    xHookCalled = pdTRUE;
+    vSetCurrentCore( xHookCore );
+
+    switch( eHookAction )
     {
-        BaseType_t xCallingCore = ( BaseType_t ) portGET_CORE_ID();
+        case HOOK_RESUME:
+            vTaskResume( xHookTask );
+            break;
 
-        xHookCalled = pdTRUE;
-        vSetCurrentCore( xHookCore );
+        case HOOK_RESUME_FROM_ISR:
+            xHookReturn = xTaskResumeFromISR( xHookTask );
+            break;
 
-        switch( eHookAction )
-        {
-            case HOOK_RESUME:
-                vTaskResume( xHookTask );
-                break;
-
-            case HOOK_RESUME_FROM_ISR:
-                xHookReturn = xTaskResumeFromISR( xHookTask );
-                break;
-
-            case HOOK_DELETE:
-                vTaskDelete( xHookTask );
-                break;
-        }
-
-        vSetCurrentCore( xCallingCore );
+        case HOOK_DELETE:
+            vTaskDelete( xHookTask );
+            break;
     }
+
+    vSetCurrentCore( xCallingCore );
 }
 
 /* Creates one task per core and starts the scheduler. The first task then
@@ -240,78 +234,71 @@ void test_granular_locks_deferred_suspension_resume_before_enable( void )
 }
 
 /**
- * @brief A resume from another core between the read of the deferred
- * suspension and its dispatch is not lost.
+ * @brief A resume from another core that waits for the dispatch of a deferred
+ * suspension is not lost.
  *
- * Core 0 suspends the task (deferred) and then resumes it, so the task must
- * not end suspended. The resume runs when the task has read the deferred
- * suspension in xTaskPreemptionEnableWithYieldStatus() and calls
- * vTaskSuspend() to dispatch it.
+ * The enable path reads the deferred suspension and suspends the task in one
+ * kernel critical section, so a resume from another core runs after it. The
+ * task is suspended by the dispatch, and the resume makes it run again.
  */
-void test_granular_locks_deferred_suspension_resume_during_dispatch( void )
+void test_granular_locks_deferred_suspension_resume_after_dispatch( void )
 {
     TaskHandle_t xTask = prvStartWithDeferredSuspension();
 
-    xHookTask = xTask;
-    vGranularLocksSetDisableInterruptsHook( prvResumeFromOtherCoreHook );
-
     vSetCurrentCore( xTaskCore );
     vTaskPreemptionEnable( NULL );
+    TEST_ASSERT_EQUAL( eSuspended, eTaskGetState( xTask ) );
 
-    vGranularLocksSetDisableInterruptsHook( NULL );
+    xHookTask = xTask;
+    eHookAction = HOOK_RESUME;
+    prvRunHookAction();
 
     TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
-    verifySmpTask( &xTaskHandles[ 0 ], eRunning, xTaskCore );
+    TEST_ASSERT_NOT_EQUAL( eSuspended, eTaskGetState( xTask ) );
     TEST_ASSERT_EQUAL( 0U, ( ( TCB_t * ) xTask )->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
 }
 
 /**
- * @brief A resume from an interrupt on another core during the dispatch of a
- * deferred suspension is not lost.
+ * @brief A resume from an interrupt on another core that waits for the
+ * dispatch of a deferred suspension is not lost.
  *
- * The CMock port does not model interrupt context, so the hook calls
+ * The CMock port does not model interrupt context, so the helper calls
  * xTaskResumeFromISR() from task context on the hook core.
  */
-void test_granular_locks_deferred_suspension_resume_from_isr_during_dispatch( void )
+void test_granular_locks_deferred_suspension_resume_from_isr_after_dispatch( void )
 {
     TaskHandle_t xTask = prvStartWithDeferredSuspension();
 
     vFakePortAssertIfInterruptPriorityInvalid_Ignore();
 
-    xHookTask = xTask;
-    eHookAction = HOOK_RESUME_FROM_ISR;
-    vGranularLocksSetDisableInterruptsHook( prvResumeFromOtherCoreHook );
-
     vSetCurrentCore( xTaskCore );
     vTaskPreemptionEnable( NULL );
+    TEST_ASSERT_EQUAL( eSuspended, eTaskGetState( xTask ) );
 
-    vGranularLocksSetDisableInterruptsHook( NULL );
+    xHookTask = xTask;
+    eHookAction = HOOK_RESUME_FROM_ISR;
+    prvRunHookAction();
 
     TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
-
-    /* Cancelling the request does not make a task ready, so no yield is needed. */
-    TEST_ASSERT_EQUAL( pdFALSE, xHookReturn );
-    verifySmpTask( &xTaskHandles[ 0 ], eRunning, xTaskCore );
+    TEST_ASSERT_NOT_EQUAL( eSuspended, eTaskGetState( xTask ) );
     TEST_ASSERT_EQUAL( 0U, ( ( TCB_t * ) xTask )->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
 }
 
 /**
- * @brief A deletion from another core during the dispatch of a deferred
- * suspension wins, and the dispatch does not suspend the task.
+ * @brief A deletion from another core while a suspension is deferred wins,
+ * and the dispatch deletes the task instead of suspending it.
  */
-void test_granular_locks_deferred_suspension_delete_during_dispatch( void )
+void test_granular_locks_deferred_suspension_delete_before_dispatch( void )
 {
     TaskHandle_t xTask = prvStartWithDeferredSuspension();
     TCB_t * pxTCB = ( TCB_t * ) xTask;
 
     xHookTask = xTask;
     eHookAction = HOOK_DELETE;
-    vGranularLocksSetDisableInterruptsHook( prvResumeFromOtherCoreHook );
+    prvRunHookAction();
 
     vSetCurrentCore( xTaskCore );
     vTaskPreemptionEnable( NULL );
-
-    vGranularLocksSetDisableInterruptsHook( NULL );
 
     TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
     TEST_ASSERT_EQUAL( &xTasksWaitingTermination, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
@@ -374,7 +361,7 @@ static TaskHandle_t prvStartWithPendingYield( BaseType_t xDisableFromOtherCore,
 /**
  * @brief A yield requested while the task ran with preemption disabled is
  * performed when the task enables preemption, also when a resume cancels the
- * deferred suspension during the dispatch.
+ * deferred suspension before the dispatch.
  */
 void test_granular_locks_deferred_suspension_cancelled_pending_yield_own_core( void )
 {
@@ -383,12 +370,10 @@ void test_granular_locks_deferred_suspension_cancelled_pending_yield_own_core( v
 
     xHookTask = xTask;
     eHookAction = HOOK_RESUME;
-    vGranularLocksSetDisableInterruptsHook( prvResumeFromOtherCoreHook );
+    prvRunHookAction();
 
     vSetCurrentCore( xTaskCore );
     vTaskPreemptionEnable( NULL );
-
-    vGranularLocksSetDisableInterruptsHook( NULL );
 
     TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
     verifySmpTask( &xHigherTask, eRunning, xTaskCore );
@@ -407,12 +392,10 @@ void test_granular_locks_deferred_suspension_cancelled_pending_yield_other_core(
 
     xHookTask = xTask;
     eHookAction = HOOK_RESUME;
-    vGranularLocksSetDisableInterruptsHook( prvResumeFromOtherCoreHook );
+    prvRunHookAction();
 
     vSetCurrentCore( xOtherCore );
     vTaskPreemptionEnable( xTask );
-
-    vGranularLocksSetDisableInterruptsHook( NULL );
 
     TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
     verifySmpTask( &xHigherTask, eRunning, xTaskCore );
@@ -422,13 +405,13 @@ void test_granular_locks_deferred_suspension_cancelled_pending_yield_other_core(
 
 /**
  * @brief A task that blocks in a data group lock section is not left running
- * when a resume cancels its deferred suspension at the unlock.
+ * when a resume cancels its deferred suspension before the unlock.
  *
  * The test does what a blocking queue receive does inside queueLOCK() and
  * queueUNLOCK(): it takes a data group lock, places the task on an event list
  * with a block time, unlocks, and yields when the unlock did not yield. Another
  * core suspends the task inside the section, which is deferred, and a third
- * core resumes it during the dispatch of the deferred suspension at the unlock.
+ * core resumes it before the unlock, which cancels the deferred suspension.
  */
 void test_granular_locks_deferred_suspension_cancelled_while_blocking( void )
 {
@@ -467,12 +450,10 @@ void test_granular_locks_deferred_suspension_cancelled_while_blocking( void )
 
     xHookTask = xTask;
     eHookAction = HOOK_RESUME;
-    vGranularLocksSetDisableInterruptsHook( prvResumeFromOtherCoreHook );
+    prvRunHookAction();
 
     vSetCurrentCore( xTaskCore );
     xAlreadyYielded = taskDATA_GROUP_UNLOCK( &xDataGroupTaskSpinlock );
-
-    vGranularLocksSetDisableInterruptsHook( NULL );
 
     TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
 
@@ -644,7 +625,7 @@ void test_granular_locks_priority_set_not_deferred( void )
 /**
  * @brief A core that is marked to yield while its task has preemption disabled
  * gets the cross-core yield when another core enables the task's preemption by
- * handle, also when a resume cancels a deferred suspension during the dispatch.
+ * handle, also when a resume cancels a deferred suspension before the dispatch.
  */
 void test_granular_locks_deferred_suspension_cancelled_marked_core_other_core( void )
 {
@@ -685,7 +666,7 @@ void test_granular_locks_deferred_suspension_cancelled_marked_core_other_core( v
 
     xHookTask = xTaskHandles[ 0 ];
     eHookAction = HOOK_RESUME;
-    vGranularLocksSetDisableInterruptsHook( prvResumeFromOtherCoreHook );
+    prvRunHookAction();
 
     vSetCurrentCore( xOtherCore );
     vTaskPreemptionEnable( xTaskHandles[ 0 ] );

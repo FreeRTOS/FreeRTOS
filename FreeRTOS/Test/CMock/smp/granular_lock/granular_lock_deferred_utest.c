@@ -67,6 +67,9 @@ extern void vFakePortYieldStubCallback( int cmock_num_calls );
 
 extern volatile BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
 extern List_t xTasksWaitingTermination;
+extern List_t pxReadyTasksLists[ configMAX_PRIORITIES ];
+extern portSPINLOCK_TYPE xTaskSpinlock;
+extern portSPINLOCK_TYPE xISRSpinlock;
 
 /* ===========================  STATIC VARIABLES  =========================== */
 
@@ -695,4 +698,408 @@ void test_granular_locks_deferred_suspension_cancelled_marked_core_other_core( v
     verifySmpTask( &xReadyTask, eRunning, xTaskCore );
     verifySmpTask( &xTaskHandles[ 0 ], eReady, taskTASK_NOT_RUNNING );
     TEST_ASSERT_EQUAL( 0U, pxTCB->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
+}
+
+/* The failed assertions of a test, the line of the first one and whether all
+ * of them are in tasks.c. */
+static uint32_t ulBlockAssertFailures = 0U;
+static int lBlockFirstAssertLine = 0;
+static BaseType_t xBlockAssertsInTasks = pdTRUE;
+
+static void prvCountBlockAssertFailures( bool x,
+                                         char * file,
+                                         int line,
+                                         int cmock_num_calls )
+{
+    ( void ) cmock_num_calls;
+
+    if( x == false )
+    {
+        if( strstr( file, "tasks.c" ) == NULL )
+        {
+            xBlockAssertsInTasks = pdFALSE;
+        }
+
+        if( ulBlockAssertFailures == 0U )
+        {
+            lBlockFirstAssertLine = line;
+        }
+
+        ulBlockAssertFailures++;
+    }
+}
+
+/* Starts one task per core and disables preemption of the first task. */
+static TCB_t * prvStartWithPreemptionDisabled( void )
+{
+    TCB_t * pxTCB;
+    uint32_t i;
+
+    ulBlockAssertFailures = 0U;
+    lBlockFirstAssertLine = 0;
+    xBlockAssertsInTasks = pdTRUE;
+    vFakeAssert_StubWithCallback( prvCountBlockAssertFailures );
+
+    for( i = 0; i < configNUMBER_OF_CORES; i++ )
+    {
+        xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ i ] );
+    }
+
+    vTaskStartScheduler();
+
+    pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+    xTaskCore = pxTCB->xTaskRunState;
+    TEST_ASSERT_TRUE( ( xTaskCore >= 0 ) && ( xTaskCore < configNUMBER_OF_CORES ) );
+    xOtherCore = ( xTaskCore + 1 ) % configNUMBER_OF_CORES;
+
+    vSetCurrentCore( xTaskCore );
+    vTaskPreemptionDisable( NULL );
+
+    return pxTCB;
+}
+
+/**
+ * @brief A task that delays itself with preemption disabled is switched out,
+ * and its preemption is still disabled.
+ */
+void test_granular_locks_block_delay_with_preemption_disabled( void )
+{
+    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
+
+    vTaskDelay( 10 );
+
+    TEST_ASSERT_EQUAL_INT( 0, lBlockFirstAssertLine );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+    TEST_ASSERT_EQUAL( taskTASK_NOT_RUNNING, pxTCB->xTaskRunState );
+    TEST_ASSERT_EQUAL( eBlocked, eTaskGetState( xTaskHandles[ 0 ] ) );
+    TEST_ASSERT_NOT_EQUAL( ( TaskHandle_t ) pxTCB, xTaskGetCurrentTaskHandleForCore( xTaskCore ) );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+}
+
+/**
+ * @brief A task with preemption disabled that leaves the ready list inside a
+ * data group lock, as a blocking queue call does, is not switched out by an
+ * interrupt yield before it releases the lock. Its own yield after the release
+ * switches it out.
+ */
+void test_granular_locks_block_switched_out_only_after_data_group_unlock( void )
+{
+    static List_t xEventList;
+    portSPINLOCK_TYPE xLock = { 0U, -1 };
+    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
+
+    vListInitialise( &xEventList );
+
+    taskDATA_GROUP_LOCK( &xLock );
+    vTaskPlaceOnEventList( &xEventList, 10 );
+
+    /* A yield interrupt while the task holds the data group lock. */
+    vTaskSwitchContext( xTaskCore );
+    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
+
+    ( void ) taskDATA_GROUP_UNLOCK( &xLock );
+    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+
+    vTaskYieldWithinAPI();
+
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+    TEST_ASSERT_EQUAL( taskTASK_NOT_RUNNING, pxTCB->xTaskRunState );
+    TEST_ASSERT_EQUAL( &xEventList, listLIST_ITEM_CONTAINER( &( pxTCB->xEventListItem ) ) );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+}
+
+/**
+ * @brief A ready task with preemption disabled that yields within an API keeps
+ * running, and the yield is pended.
+ */
+void test_granular_locks_block_ready_task_keeps_running( void )
+{
+    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
+
+    vTaskYieldWithinAPI();
+
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
+    TEST_ASSERT_EQUAL( pdTRUE, xYieldPendings[ xTaskCore ] );
+}
+
+/**
+ * @brief A deferred suspension that becomes due while the task owns the
+ * scheduler suspension is carried out when the task resumes the scheduler.
+ */
+void test_granular_locks_deferred_suspension_due_in_own_suspension( void )
+{
+    TaskHandle_t xTask = prvStartWithDeferredSuspension();
+
+    ulBlockAssertFailures = 0U;
+    lBlockFirstAssertLine = 0;
+    xBlockAssertsInTasks = pdTRUE;
+    vFakeAssert_StubWithCallback( prvCountBlockAssertFailures );
+
+    vSetCurrentCore( xTaskCore );
+    vTaskSuspendAll();
+    vTaskPreemptionEnable( NULL );
+
+    TEST_ASSERT_EQUAL_INT( 0, lBlockFirstAssertLine );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+    TEST_ASSERT_EQUAL( xTaskCore, ( ( TCB_t * ) xTask )->xTaskRunState );
+    TEST_ASSERT_NOT_EQUAL( 0U, ( ( TCB_t * ) xTask )->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
+
+    ( void ) xTaskResumeAll();
+
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+    TEST_ASSERT_EQUAL( eSuspended, eTaskGetState( xTask ) );
+    TEST_ASSERT_EQUAL( taskTASK_NOT_RUNNING, ( ( TCB_t * ) xTask )->xTaskRunState );
+    TEST_ASSERT_EQUAL( 0U, ( ( TCB_t * ) xTask )->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
+}
+
+/**
+ * @brief A deferred deletion that becomes due while the task owns the
+ * scheduler suspension is carried out when the task resumes the scheduler.
+ */
+void test_granular_locks_deferred_deletion_due_in_own_suspension( void )
+{
+    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
+
+    vSetCurrentCore( xOtherCore );
+    vTaskDelete( xTaskHandles[ 0 ] );
+    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
+
+    vSetCurrentCore( xTaskCore );
+    vTaskSuspendAll();
+    vTaskPreemptionEnable( NULL );
+
+    TEST_ASSERT_EQUAL_INT( 0, lBlockFirstAssertLine );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
+
+    ( void ) xTaskResumeAll();
+
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+    TEST_ASSERT_EQUAL( &xTasksWaitingTermination, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
+    TEST_ASSERT_NOT_EQUAL( ( TaskHandle_t ) pxTCB, xTaskGetCurrentTaskHandleForCore( xTaskCore ) );
+}
+
+/**
+ * @brief A suspension that another core deferred while the task ran with
+ * preemption disabled is carried out when the task blocks. A notification take
+ * that blocks returns the timeout result, the task is suspended with clean
+ * lists, and after a resume it runs with its preemption still disabled.
+ */
+void test_granular_locks_deferred_suspension_served_at_block( void )
+{
+    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
+    uint32_t ulValue;
+
+    vSetCurrentCore( xOtherCore );
+    vTaskSuspend( xTaskHandles[ 0 ] );
+    TEST_ASSERT_NOT_EQUAL( 0U, pxTCB->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
+
+    vSetCurrentCore( xTaskCore );
+    ulValue = ulTaskNotifyTake( pdTRUE, 10 );
+
+    TEST_ASSERT_EQUAL_INT( 0, lBlockFirstAssertLine );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulValue );
+    TEST_ASSERT_EQUAL( eSuspended, eTaskGetState( xTaskHandles[ 0 ] ) );
+    TEST_ASSERT_EQUAL( taskTASK_NOT_RUNNING, pxTCB->xTaskRunState );
+    TEST_ASSERT_EQUAL( NULL, listLIST_ITEM_CONTAINER( &( pxTCB->xEventListItem ) ) );
+    TEST_ASSERT_EQUAL( 0U, pxTCB->uxDeferredStateChange );
+
+    vSetCurrentCore( xOtherCore );
+    vTaskResume( xTaskHandles[ 0 ] );
+
+    TEST_ASSERT_NOT_EQUAL( eSuspended, eTaskGetState( xTaskHandles[ 0 ] ) );
+    TEST_ASSERT_NOT_EQUAL( eBlocked, eTaskGetState( xTaskHandles[ 0 ] ) );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+}
+
+/**
+ * @brief A deletion that another core deferred while the task ran with
+ * preemption disabled is carried out when the task blocks.
+ */
+void test_granular_locks_deferred_deletion_served_at_block( void )
+{
+    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
+
+    vSetCurrentCore( xOtherCore );
+    vTaskDelete( xTaskHandles[ 0 ] );
+    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
+
+    vSetCurrentCore( xTaskCore );
+    vTaskDelay( 10 );
+
+    TEST_ASSERT_EQUAL_INT( 0, lBlockFirstAssertLine );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+    TEST_ASSERT_EQUAL( &xTasksWaitingTermination, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
+    TEST_ASSERT_EQUAL( NULL, listLIST_ITEM_CONTAINER( &( pxTCB->xEventListItem ) ) );
+    TEST_ASSERT_NOT_EQUAL( ( TaskHandle_t ) pxTCB, xTaskGetCurrentTaskHandleForCore( xTaskCore ) );
+}
+
+/**
+ * @brief A suspension of a task that blocked with preemption disabled acts at
+ * once, because the task is not inside a data group section. After a resume
+ * its preemption is still disabled.
+ */
+void test_granular_locks_suspension_of_blocked_task_not_deferred( void )
+{
+    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
+
+    vTaskDelay( 10 );
+    TEST_ASSERT_EQUAL( taskTASK_NOT_RUNNING, pxTCB->xTaskRunState );
+
+    vSetCurrentCore( xOtherCore );
+    vTaskSuspend( xTaskHandles[ 0 ] );
+
+    TEST_ASSERT_EQUAL( eSuspended, eTaskGetState( xTaskHandles[ 0 ] ) );
+    TEST_ASSERT_EQUAL( 0U, pxTCB->uxDeferredStateChange );
+
+    vTaskResume( xTaskHandles[ 0 ] );
+
+    TEST_ASSERT_NOT_EQUAL( eSuspended, eTaskGetState( xTaskHandles[ 0 ] ) );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+}
+
+/**
+ * @brief A deletion of a task that blocked with preemption disabled acts at
+ * once, and the task is freed.
+ */
+void test_granular_locks_deletion_of_blocked_task_not_deferred( void )
+{
+    UBaseType_t uxTasksBefore;
+    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
+
+    vTaskDelay( 10 );
+    TEST_ASSERT_EQUAL( taskTASK_NOT_RUNNING, pxTCB->xTaskRunState );
+
+    uxTasksBefore = uxTaskGetNumberOfTasks();
+
+    vSetCurrentCore( xOtherCore );
+    vTaskDelete( xTaskHandles[ 0 ] );
+
+    TEST_ASSERT_EQUAL( uxTasksBefore - 1U, uxTaskGetNumberOfTasks() );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+}
+
+/* The task whose ready list move another core completes, and the lock whose
+ * take by the task's core completes it, for the hooks below. */
+static TCB_t * pxMoveTask = NULL;
+static portSPINLOCK_TYPE * pxMoveLock = NULL;
+static BaseType_t xMoveDone = pdFALSE;
+static BaseType_t xMoveCancels = pdFALSE;
+
+/* Completes another core's move of the task back into its ready list when the
+ * task's core takes the given kernel lock, as a core that waits for that lock
+ * would see it. With xMoveCancels, the other core also cancels the deferred
+ * suspension, as vTaskResume() does. */
+static void prvCompleteMoveHook( BaseType_t xCoreID,
+                                 portSPINLOCK_TYPE * pxSpinlock )
+{
+    if( ( xMoveDone == pdFALSE ) && ( xCoreID == xTaskCore ) && ( pxSpinlock == pxMoveLock ) )
+    {
+        xMoveDone = pdTRUE;
+
+        if( listLIST_ITEM_CONTAINER( &( pxMoveTask->xStateListItem ) ) != NULL )
+        {
+            ( void ) uxListRemove( &( pxMoveTask->xStateListItem ) );
+        }
+
+        if( listLIST_ITEM_CONTAINER( &( pxMoveTask->xEventListItem ) ) != NULL )
+        {
+            ( void ) uxListRemove( &( pxMoveTask->xEventListItem ) );
+        }
+
+        vListInsertEnd( &( pxReadyTasksLists[ pxMoveTask->uxPriority ] ), &( pxMoveTask->xStateListItem ) );
+
+        if( xMoveCancels != pdFALSE )
+        {
+            pxMoveTask->uxDeferredStateChange &= ~TEST_DEFERRED_SUSPENSION;
+        }
+    }
+}
+
+/**
+ * @brief The block test of a task's own yield waits for the kernel ISR lock.
+ *
+ * Another core moves the running task between ready lists, as
+ * vTaskPrioritySet() does, and the task's state list item has no list for a
+ * moment. The task has preemption disabled and a deferred suspension. Its
+ * yield must not take it as blocked, so the suspension stays deferred and the
+ * task keeps running.
+ */
+void test_granular_locks_block_test_waits_for_ready_list_move( void )
+{
+    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
+
+    vSetCurrentCore( xOtherCore );
+    vTaskSuspend( xTaskHandles[ 0 ] );
+    TEST_ASSERT_NOT_EQUAL( 0U, pxTCB->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
+
+    /* The other core is in the middle of the move. */
+    ( void ) uxListRemove( &( pxTCB->xStateListItem ) );
+
+    pxMoveTask = pxTCB;
+    pxMoveLock = &xISRSpinlock;
+    xMoveDone = pdFALSE;
+    xMoveCancels = pdFALSE;
+    vGranularLocksSetGetSpinlockHook( prvCompleteMoveHook );
+
+    vSetCurrentCore( xTaskCore );
+    vTaskYieldWithinAPI();
+
+    vGranularLocksSetGetSpinlockHook( NULL );
+
+    TEST_ASSERT_EQUAL( pdTRUE, xMoveDone );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
+    TEST_ASSERT_NOT_EQUAL( 0U, pxTCB->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+}
+
+/**
+ * @brief A task that is woken while it serves its deferred suspension at a
+ * block, and whose suspension is cancelled, runs on and drops the block mark.
+ * A tick while it later holds a data group lock with its state list item off
+ * the ready list does not switch it out.
+ */
+void test_granular_locks_block_mark_cleared_when_woken_during_serve( void )
+{
+    static List_t xEventList;
+    portSPINLOCK_TYPE xLock = { 0U, -1 };
+    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
+
+    vListInitialise( &xEventList );
+
+    vSetCurrentCore( xOtherCore );
+    vTaskSuspend( xTaskHandles[ 0 ] );
+
+    /* The task blocks. Another core wakes it and cancels the suspension while
+     * the task serves the request, which takes the kernel task lock. */
+    vSetCurrentCore( xTaskCore );
+    vTaskPlaceOnEventList( &xEventList, 10 );
+
+    pxMoveTask = pxTCB;
+    pxMoveLock = &xTaskSpinlock;
+    xMoveDone = pdFALSE;
+    xMoveCancels = pdTRUE;
+    vGranularLocksSetGetSpinlockHook( prvCompleteMoveHook );
+
+    vTaskYieldWithinAPI();
+
+    vGranularLocksSetGetSpinlockHook( NULL );
+
+    TEST_ASSERT_EQUAL( pdTRUE, xMoveDone );
+    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
+    TEST_ASSERT_EQUAL( 0U, pxTCB->uxDeferredStateChange );
+
+    /* A data group lock section that leaves the ready list, then a tick. */
+    taskDATA_GROUP_LOCK( &xLock );
+    vTaskPlaceOnEventList( &xEventList, 10 );
+    vTaskSwitchContext( xTaskCore );
+
+    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
 }

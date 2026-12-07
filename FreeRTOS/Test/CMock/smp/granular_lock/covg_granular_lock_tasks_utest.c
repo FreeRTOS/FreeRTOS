@@ -61,9 +61,9 @@ extern List_t xDelayedTaskList2;
 extern List_t * pxDelayedTaskList;
 extern volatile BaseType_t xSchedulerRunning;
 extern BaseType_t xNumOfOverflows;
-extern BaseType_t xTickCount;
+extern volatile TickType_t xTickCount;
 extern BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
-extern BaseType_t xPendedTicks;
+extern volatile TickType_t xPendedTicks;
 
 /* ============================  Unity Fixtures  ============================ */
 

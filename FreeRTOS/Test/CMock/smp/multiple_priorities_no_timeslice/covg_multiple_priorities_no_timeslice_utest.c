@@ -3052,7 +3052,9 @@ void test_coverage_prvCheckTasksWaitingTermination_delete_not_running_task( void
     uxDeletedTasksWaitingCleanUp = 1;
     uxCurrentNumberOfTasks = 1;
 
+    /* A zeroed TCB is dynamically allocated, so prvDeleteTCB() frees it. */
     pxTaskTCB = pvPortMalloc( sizeof( TCB_t ) );
+    memset( pxTaskTCB, 0, sizeof( TCB_t ) );
     pxTaskTCB->pxStack = pvPortMalloc( configMINIMAL_STACK_SIZE );
     pxTaskTCB->xTaskRunState = taskTASK_NOT_RUNNING;
     pxTaskTCB->xStateListItem.pvOwner = pxTaskTCB;

@@ -89,6 +89,9 @@ static TaskHandle_t xHookWaiter = NULL;
 static BaseType_t xHookCore = -1;
 static BaseType_t xHookCalled = pdFALSE;
 
+/* The failed assertions of a case that counts them. */
+static uint32_t ulAssertFailures = 0U;
+
 static UBaseType_t prvSetInterruptMaskFromISR( int cmock_num_calls );
 static void prvClearInterruptMaskFromISR( UBaseType_t uxNewMaskValue,
                                           int cmock_num_calls );
@@ -438,4 +441,138 @@ void test_granular_locks_priority_disinherit_of_inherited_priority( void )
     TEST_ASSERT_EQUAL( 1U, pxHolder->uxBasePriority );
     TEST_ASSERT_EQUAL( 0U, pxHolder->uxMutexesHeld );
     TEST_ASSERT_EQUAL( &( pxReadyTasksLists[ 1 ] ), listLIST_ITEM_CONTAINER( &( pxHolder->xStateListItem ) ) );
+}
+
+static void prvCountAssertFailures( bool x,
+                                    char * file,
+                                    int line,
+                                    int cmock_num_calls )
+{
+    ( void ) file;
+    ( void ) line;
+    ( void ) cmock_num_calls;
+
+    if( x == false )
+    {
+        ulAssertFailures++;
+    }
+}
+
+/**
+ * @brief A mutex holder that another core suspends while it runs in a port
+ * critical section, and that then gives a mutex whose waiter raised its
+ * priority, stays suspended.
+ *
+ * Task W of priority 1 holds a mutex. Task R of priority 3 blocks on it on
+ * another core, so W inherits priority 3. W enters a critical section of a
+ * port spinlock, as portENTER_CRITICAL() of an application lock does on
+ * ESP-IDF. It masks interrupts and raises the nesting count, but holds no
+ * kernel lock and leaves preemption enabled, so another core can suspend W
+ * while the yield of the core of W waits. W then gives the mutex inside the
+ * section and leaves it.
+ *
+ * Passing means W stays in the suspended list at its base priority and does
+ * not run after its core yields, R is woken, and the mutex has no holder.
+ */
+void test_granular_locks_suspended_running_holder_gives_inherited_mutex( void )
+{
+    portSPINLOCK_TYPE xApplicationLock = portINIT_SPINLOCK_STATIC;
+    SemaphoreHandle_t xMutex;
+    Queue_t * pxQueue;
+    TCB_t * pxW;
+    TCB_t * pxR;
+    BaseType_t xCoreW;
+    BaseType_t xCoreR;
+    BaseType_t xCoreS;
+    TCB_t * pxRunningAfterSuspend;
+    List_t * pxListAfterSuspend;
+    BaseType_t xGiveResult;
+    List_t * pxListAfterGive;
+    UBaseType_t uxPriorityAfterGive;
+    List_t * pxWaiterListAfterGive;
+    eTaskState eState;
+    uint32_t i;
+
+    ulAssertFailures = 0U;
+    vFakeAssert_StubWithCallback( prvCountAssertFailures );
+
+    xMutex = xSemaphoreCreateMutex();
+    TEST_ASSERT_NOT_NULL( xMutex );
+    pxQueue = ( Queue_t * ) xMutex;
+
+    /* W of priority 1, R of priority 3, and a task of priority 1 for each
+     * other core. */
+    xTaskCreate( vSmpTestTask, "W", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ 0 ] );
+    xTaskCreate( vSmpTestTask, "R", configMINIMAL_STACK_SIZE, NULL, 3, &xTaskHandles[ 1 ] );
+
+    for( i = 2; i < configNUMBER_OF_CORES; i++ )
+    {
+        xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ i ] );
+    }
+
+    vTaskStartScheduler();
+
+    pxW = ( TCB_t * ) xTaskHandles[ 0 ];
+    pxR = ( TCB_t * ) xTaskHandles[ 1 ];
+    xCoreW = pxW->xTaskRunState;
+    xCoreR = pxR->xTaskRunState;
+    xCoreS = ( ( TCB_t * ) xTaskHandles[ 2 ] )->xTaskRunState;
+    TEST_ASSERT_TRUE( ( xCoreW >= 0 ) && ( xCoreR >= 0 ) && ( xCoreS >= 0 ) );
+
+    /* W takes the mutex. */
+    vSetCurrentCore( xCoreW );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutex, 0 ) );
+
+    /* R blocks on the mutex as xQueueSemaphoreTake() does, which raises the
+     * priority of W. */
+    vSetCurrentCore( xCoreR );
+    taskDATA_GROUP_LOCK( &( pxQueue->xTaskSpinlock ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityInherit( pxQueue->u.xSemaphore.xMutexHolder ) );
+    vTaskPlaceOnEventList( &( pxQueue->xTasksWaitingToReceive ), portMAX_DELAY );
+    ( void ) taskDATA_GROUP_UNLOCK( &( pxQueue->xTaskSpinlock ) );
+    portYIELD_WITHIN_API();
+    TEST_ASSERT_EQUAL_PTR( &( pxQueue->xTasksWaitingToReceive ), listLIST_ITEM_CONTAINER( &( pxR->xEventListItem ) ) );
+    TEST_ASSERT_EQUAL( 3U, pxW->uxPriority );
+
+    /* W enters the critical section of the port spinlock. The state inside
+     * the section is recorded and checked after W leaves it, so that a failed
+     * check does not leave the section entered for the next case. */
+    vSetCurrentCore( xCoreW );
+    portDISABLE_INTERRUPTS();
+    portGET_SPINLOCK( xCoreW, &xApplicationLock );
+    portINCREMENT_CRITICAL_NESTING_COUNT( xCoreW );
+
+    /* A third core suspends W while W runs. */
+    vSetCurrentCore( xCoreS );
+    vTaskSuspend( xTaskHandles[ 0 ] );
+    pxRunningAfterSuspend = ( TCB_t * ) pxCurrentTCBs[ xCoreW ];
+    pxListAfterSuspend = listLIST_ITEM_CONTAINER( &( pxW->xStateListItem ) );
+
+    /* W gives the mutex inside the section. */
+    vSetCurrentCore( xCoreW );
+    xGiveResult = xSemaphoreGive( xMutex );
+    pxListAfterGive = listLIST_ITEM_CONTAINER( &( pxW->xStateListItem ) );
+    uxPriorityAfterGive = pxW->uxPriority;
+    pxWaiterListAfterGive = listLIST_ITEM_CONTAINER( &( pxR->xEventListItem ) );
+
+    /* W leaves the section, and its core takes the yield. */
+    portDECREMENT_CRITICAL_NESTING_COUNT( xCoreW );
+    portRELEASE_SPINLOCK( xCoreW, &xApplicationLock );
+    portENABLE_INTERRUPTS();
+
+    TEST_ASSERT_EQUAL_PTR( pxW, pxRunningAfterSuspend );
+    TEST_ASSERT_EQUAL_PTR( &xSuspendedTaskList, pxListAfterSuspend );
+    TEST_ASSERT_EQUAL( pdPASS, xGiveResult );
+    TEST_ASSERT_EQUAL_PTR( &xSuspendedTaskList, pxListAfterGive );
+    TEST_ASSERT_EQUAL( 1U, uxPriorityAfterGive );
+    TEST_ASSERT_NULL( pxWaiterListAfterGive );
+
+    TEST_ASSERT_EQUAL_PTR( &xSuspendedTaskList, listLIST_ITEM_CONTAINER( &( pxW->xStateListItem ) ) );
+    TEST_ASSERT_EQUAL( 1U, pxW->uxPriority );
+    TEST_ASSERT_EQUAL( taskTASK_NOT_RUNNING, pxW->xTaskRunState );
+    TEST_ASSERT_EQUAL( eSuspended, eTaskGetState( xTaskHandles[ 0 ] ) );
+    eState = eTaskGetState( xTaskHandles[ 1 ] );
+    TEST_ASSERT_TRUE( ( eState == eRunning ) || ( eState == eReady ) );
+    TEST_ASSERT_NULL( xSemaphoreGetMutexHolder( xMutex ) );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulAssertFailures );
 }

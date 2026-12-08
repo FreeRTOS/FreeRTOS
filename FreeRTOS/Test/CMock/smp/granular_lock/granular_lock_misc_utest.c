@@ -74,6 +74,7 @@ extern List_t xTasksWaitingTermination;
 extern List_t xPendingReadyList;
 extern List_t xSuspendedTaskList;
 extern List_t pxReadyTasksLists[ configMAX_PRIORITIES ];
+extern portSPINLOCK_TYPE xTaskSpinlock;
 
 /* ===========================  STATIC VARIABLES  =========================== */
 
@@ -91,6 +92,9 @@ static BaseType_t xHookCalled = pdFALSE;
 
 /* The failed assertions of a case that counts them. */
 static uint32_t ulAssertFailures = 0U;
+
+/* The takes of the kernel task spinlock that the spinlock hook counted. */
+static uint32_t ulKernelTaskLockTakes = 0U;
 
 static UBaseType_t prvSetInterruptMaskFromISR( int cmock_num_calls );
 static void prvClearInterruptMaskFromISR( UBaseType_t uxNewMaskValue,
@@ -575,4 +579,96 @@ void test_granular_locks_suspended_running_holder_gives_inherited_mutex( void )
     TEST_ASSERT_TRUE( ( eState == eRunning ) || ( eState == eReady ) );
     TEST_ASSERT_NULL( xSemaphoreGetMutexHolder( xMutex ) );
     TEST_ASSERT_EQUAL_UINT32( 0U, ulAssertFailures );
+}
+
+static void prvCountKernelTaskLockTakes( BaseType_t xCoreID,
+                                         portSPINLOCK_TYPE * pxSpinlock )
+{
+    ( void ) xCoreID;
+
+    if( pxSpinlock == &xTaskSpinlock )
+    {
+        ulKernelTaskLockTakes++;
+    }
+}
+
+/**
+ * @brief A mutex holder that inherited a priority restores its base priority
+ * with the kernel lock held.
+ *
+ * The give takes the kernel task spinlock, moves the holder to the ready list
+ * of its base priority, and reports a yield.
+ */
+void test_granular_locks_priority_disinherit_inherited_takes_kernel_lock( void )
+{
+    SemaphoreHandle_t xMutex = xSemaphoreCreateMutex();
+    BaseType_t xHigherCore;
+    BaseType_t xHolderCore;
+    TCB_t * pxHolder;
+
+    TEST_ASSERT_NOT_NULL( xMutex );
+
+    /* The task of priority 2 and a task of priority 1 for every other core. */
+    xHigherCore = prvStart( 2, 1, configNUMBER_OF_CORES - 1U );
+    pxHolder = ( TCB_t * ) xTaskHandles[ 1 ];
+    xHolderCore = pxHolder->xTaskRunState;
+    TEST_ASSERT_TRUE( ( xHolderCore >= 0 ) && ( xHolderCore < configNUMBER_OF_CORES ) );
+
+    vSetCurrentCore( xHolderCore );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutex, 0 ) );
+
+    vSetCurrentCore( xHigherCore );
+    TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityInherit( xTaskHandles[ 1 ] ) );
+    TEST_ASSERT_EQUAL( 2U, pxHolder->uxPriority );
+    TEST_ASSERT_EQUAL( &( pxReadyTasksLists[ 2 ] ), listLIST_ITEM_CONTAINER( &( pxHolder->xStateListItem ) ) );
+
+    ulKernelTaskLockTakes = 0U;
+    vGranularLocksSetGetSpinlockHook( prvCountKernelTaskLockTakes );
+    vSetCurrentCore( xHolderCore );
+    TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityDisinherit( xTaskHandles[ 1 ] ) );
+    vGranularLocksSetGetSpinlockHook( NULL );
+
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32( 1U, ulKernelTaskLockTakes );
+    TEST_ASSERT_EQUAL( 0U, xTaskSpinlock.uxLockCount );
+    TEST_ASSERT_EQUAL( 1U, pxHolder->uxPriority );
+    TEST_ASSERT_EQUAL( 1U, pxHolder->uxBasePriority );
+    TEST_ASSERT_EQUAL( 0U, pxHolder->uxMutexesHeld );
+    TEST_ASSERT_EQUAL( &( pxReadyTasksLists[ 1 ] ), listLIST_ITEM_CONTAINER( &( pxHolder->xStateListItem ) ) );
+}
+
+/**
+ * @brief A mutex holder that did not inherit a priority gives the mutex
+ * without the kernel lock.
+ *
+ * The give takes no kernel task spinlock, leaves the holder in the ready list
+ * of its priority, and reports no yield.
+ */
+void test_granular_locks_priority_disinherit_not_inherited_takes_no_kernel_lock( void )
+{
+    SemaphoreHandle_t xMutex = xSemaphoreCreateMutex();
+    BaseType_t xHolderCore;
+    TCB_t * pxHolder;
+
+    TEST_ASSERT_NOT_NULL( xMutex );
+
+    /* A task of priority 1 for every core. */
+    ( void ) prvStart( 1, 1, configNUMBER_OF_CORES - 1U );
+    pxHolder = ( TCB_t * ) xTaskHandles[ 1 ];
+    xHolderCore = pxHolder->xTaskRunState;
+    TEST_ASSERT_TRUE( ( xHolderCore >= 0 ) && ( xHolderCore < configNUMBER_OF_CORES ) );
+
+    vSetCurrentCore( xHolderCore );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutex, 0 ) );
+    TEST_ASSERT_EQUAL( 1U, pxHolder->uxMutexesHeld );
+
+    ulKernelTaskLockTakes = 0U;
+    vGranularLocksSetGetSpinlockHook( prvCountKernelTaskLockTakes );
+    TEST_ASSERT_EQUAL( pdFALSE, xTaskPriorityDisinherit( xTaskHandles[ 1 ] ) );
+    vGranularLocksSetGetSpinlockHook( NULL );
+
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulKernelTaskLockTakes );
+    TEST_ASSERT_EQUAL( 1U, pxHolder->uxPriority );
+    TEST_ASSERT_EQUAL( 1U, pxHolder->uxBasePriority );
+    TEST_ASSERT_EQUAL( 0U, pxHolder->uxMutexesHeld );
+    TEST_ASSERT_EQUAL( &( pxReadyTasksLists[ 1 ] ), listLIST_ITEM_CONTAINER( &( pxHolder->xStateListItem ) ) );
 }

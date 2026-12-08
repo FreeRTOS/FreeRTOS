@@ -75,6 +75,7 @@ extern List_t xPendingReadyList;
 extern List_t xSuspendedTaskList;
 extern List_t pxReadyTasksLists[ configMAX_PRIORITIES ];
 extern portSPINLOCK_TYPE xTaskSpinlock;
+extern portSPINLOCK_TYPE xISRSpinlock;
 
 /* ===========================  STATIC VARIABLES  =========================== */
 
@@ -95,6 +96,15 @@ static uint32_t ulAssertFailures = 0U;
 
 /* The takes of the kernel task spinlock that the spinlock hook counted. */
 static uint32_t ulKernelTaskLockTakes = 0U;
+
+/* The takes of the kernel ISR spinlock, the interrupt enables, the yields and
+ * the FromISR interrupt mask calls that the sleep mode case counted. */
+static uint32_t ulKernelISRLockTakes = 0U;
+static uint32_t ulInterruptEnables = 0U;
+static uint32_t ulYields = 0U;
+static uint32_t ulMaskSets = 0U;
+static uint32_t ulMaskClears = 0U;
+static UBaseType_t uxLastMaskCleared = 0U;
 
 static UBaseType_t prvSetInterruptMaskFromISR( int cmock_num_calls );
 static void prvClearInterruptMaskFromISR( UBaseType_t uxNewMaskValue,
@@ -671,4 +681,143 @@ void test_granular_locks_priority_disinherit_not_inherited_takes_no_kernel_lock(
     TEST_ASSERT_EQUAL( 1U, pxHolder->uxBasePriority );
     TEST_ASSERT_EQUAL( 0U, pxHolder->uxMutexesHeld );
     TEST_ASSERT_EQUAL( &( pxReadyTasksLists[ 1 ] ), listLIST_ITEM_CONTAINER( &( pxHolder->xStateListItem ) ) );
+}
+
+/* The value that the FromISR mask fake of the sleep mode case returns. */
+#define TEST_SAVED_INTERRUPT_STATUS    ( ( UBaseType_t ) 0x5AU )
+
+static void prvCountKernelLockTakes( BaseType_t xCoreID,
+                                     portSPINLOCK_TYPE * pxSpinlock )
+{
+    ( void ) xCoreID;
+
+    if( pxSpinlock == &xTaskSpinlock )
+    {
+        ulKernelTaskLockTakes++;
+    }
+    else if( pxSpinlock == &xISRSpinlock )
+    {
+        ulKernelISRLockTakes++;
+    }
+}
+
+static void prvCountInterruptEnables( void )
+{
+    ulInterruptEnables++;
+}
+
+static void prvCountYields( int cmock_num_calls )
+{
+    ( void ) cmock_num_calls;
+    ulYields++;
+}
+
+static UBaseType_t prvCountMaskSets( int cmock_num_calls )
+{
+    ( void ) cmock_num_calls;
+    ulMaskSets++;
+
+    return TEST_SAVED_INTERRUPT_STATUS;
+}
+
+static void prvCountMaskClears( UBaseType_t uxNewMaskValue,
+                                int cmock_num_calls )
+{
+    ( void ) cmock_num_calls;
+    ulMaskClears++;
+    uxLastMaskCleared = uxNewMaskValue;
+}
+
+/**
+ * @brief eTaskConfirmSleepModeStatus() keeps the interrupt mask of its caller
+ * and does not yield.
+ *
+ * The caller suspended the scheduler and disabled interrupts, as the tickless
+ * idle path does before it calls the function, and a yield of its core is
+ * pending. The function takes the kernel ISR lock with a FromISR mask and
+ * restores that mask, so interrupts stay disabled, no yield is taken, and the
+ * pending yield makes it return eAbortSleep.
+ */
+void test_granular_locks_confirm_sleep_mode_status_keeps_caller_interrupt_mask( void )
+{
+    BaseType_t xCore;
+    UBaseType_t uxNestingOnEntry;
+    eSleepModeStatus eStatus;
+
+    xCore = prvStart( 1, 1, configNUMBER_OF_CORES - 1U );
+
+    ulAssertFailures = 0U;
+    vFakeAssert_StubWithCallback( prvCountAssertFailures );
+
+    vSetCurrentCore( xCore );
+    vTaskSuspendAll();
+    portDISABLE_INTERRUPTS();
+    xYieldPendings[ xCore ] = pdTRUE;
+    uxNestingOnEntry = portGET_CRITICAL_NESTING_COUNT( xCore );
+
+    ulKernelTaskLockTakes = 0U;
+    ulKernelISRLockTakes = 0U;
+    ulInterruptEnables = 0U;
+    ulYields = 0U;
+    ulMaskSets = 0U;
+    ulMaskClears = 0U;
+    uxLastMaskCleared = 0U;
+    vGranularLocksSetGetSpinlockHook( prvCountKernelLockTakes );
+    vGranularLocksSetEnableInterruptsHook( prvCountInterruptEnables );
+    vFakePortYield_Stub( prvCountYields );
+    ulFakePortSetInterruptMaskFromISR_Stub( prvCountMaskSets );
+    vFakePortClearInterruptMaskFromISR_Stub( prvCountMaskClears );
+
+    eStatus = eTaskConfirmSleepModeStatus();
+
+    vGranularLocksSetGetSpinlockHook( NULL );
+    vGranularLocksSetEnableInterruptsHook( NULL );
+
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulInterruptEnables );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulYields );
+    TEST_ASSERT_EQUAL( eAbortSleep, eStatus );
+    TEST_ASSERT_EQUAL_UINT32( 1U, ulMaskSets );
+    TEST_ASSERT_EQUAL_UINT32( 1U, ulMaskClears );
+    TEST_ASSERT_EQUAL( TEST_SAVED_INTERRUPT_STATUS, uxLastMaskCleared );
+    TEST_ASSERT_EQUAL_UINT32( 1U, ulKernelISRLockTakes );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulKernelTaskLockTakes );
+    TEST_ASSERT_EQUAL( 0U, xISRSpinlock.uxLockCount );
+    TEST_ASSERT_EQUAL( uxNestingOnEntry, portGET_CRITICAL_NESTING_COUNT( xCore ) );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulAssertFailures );
+
+    xYieldPendings[ xCore ] = pdFALSE;
+    portENABLE_INTERRUPTS();
+    ( void ) xTaskResumeAll();
+}
+
+/**
+ * @brief eTaskConfirmSleepModeStatus() asserts that the calling core suspended
+ * the scheduler.
+ *
+ * Another core suspended the scheduler, so the kernel task lock is not held by
+ * the caller.
+ */
+void test_granular_locks_confirm_sleep_mode_status_asserts_scheduler_suspended_by_caller( void )
+{
+    BaseType_t xCore;
+    BaseType_t xOtherCore;
+
+    xCore = prvStart( 1, 1, configNUMBER_OF_CORES - 1U );
+    xOtherCore = ( ( TCB_t * ) xTaskHandles[ 1 ] )->xTaskRunState;
+    TEST_ASSERT_TRUE( ( xOtherCore >= 0 ) && ( xOtherCore != xCore ) );
+
+    vSetCurrentCore( xOtherCore );
+    vTaskSuspendAll();
+
+    ulAssertFailures = 0U;
+    vFakeAssert_StubWithCallback( prvCountAssertFailures );
+    vSetCurrentCore( xCore );
+    portDISABLE_INTERRUPTS();
+    ( void ) eTaskConfirmSleepModeStatus();
+    portENABLE_INTERRUPTS();
+
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32( 1U, ulAssertFailures );
+
+    vSetCurrentCore( xOtherCore );
+    ( void ) xTaskResumeAll();
 }

@@ -435,9 +435,8 @@ void test_coverage_prvYieldCore_core_id_ne_current_coreid( void )
     /* A yield was pended for core 1 while preemption of task was disabled. */
     xYieldPendings[ 1 ] = pdTRUE;
 
-    /* Test Expectations */
-    vFakePortEnterCriticalSection_Expect();
-    vFakePortExitCriticalSection_Expect();
+    /* Test Expectations. The count changes and the yield is requested in one
+     * critical section. */
     vFakePortEnterCriticalSection_Expect();
     /* Entering prvYieldCore */
     vFakePortGetCoreID_ExpectAndReturn( 2 );
@@ -485,9 +484,8 @@ void test_coverage_prvYieldCore_runstate_eq_yielding( void )
     /* A yield was pended for core 1 while preemption of task was disabled. */
     xYieldPendings[ 1 ] = pdTRUE;
 
-    /* Test Expectations */
-    vFakePortEnterCriticalSection_Expect();
-    vFakePortExitCriticalSection_Expect();
+    /* Test Expectations. The count changes and the yield is requested in one
+     * critical section. */
     vFakePortEnterCriticalSection_Expect();
     /* Entering prvYieldCore */
     vFakePortGetCoreID_ExpectAndReturn( 2 );

@@ -404,10 +404,8 @@ void test_coverage_vTaskPreemptionEnable_task_running( void )
     vFakePortExitCriticalSection_StubWithCallback( NULL );
     vFakePortGetCoreID_StubWithCallback( NULL );
 
-    /* Expectations. The count changes in one critical section, and the yield
-     * of the task's core is requested in a second one. */
-    vFakePortEnterCriticalSection_Expect();
-    vFakePortExitCriticalSection_Expect();
+    /* Expectations. The count changes and the yield of the task's core is
+     * requested in one critical section. */
     vFakePortEnterCriticalSection_Expect();
     vFakePortGetCoreID_ExpectAndReturn( 0 ); /* Expection in prvYieldCore. */
     vFakePortExitCriticalSection_Expect();
@@ -455,9 +453,8 @@ void test_coverage_vTaskPreemptionEnable_task_running_yield_pending( void )
     vFakePortExitCriticalSection_StubWithCallback( NULL );
     vFakePortGetCoreID_StubWithCallback( NULL );
 
-    /* Expectations. */
-    vFakePortEnterCriticalSection_Expect();
-    vFakePortExitCriticalSection_Expect();
+    /* Expectations. The count changes and the yield of the task's core is
+     * requested in one critical section. */
     vFakePortEnterCriticalSection_Expect();
     vFakePortGetCoreID_ExpectAndReturn( 0 ); /* Expection in prvYieldCore. */
     vFakePortExitCriticalSection_Expect();

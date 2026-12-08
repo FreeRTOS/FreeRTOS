@@ -56,6 +56,7 @@ extern List_t pxReadyTasksLists[ configMAX_PRIORITIES ];
 extern portSPINLOCK_TYPE xTaskSpinlock;
 extern portSPINLOCK_TYPE xISRSpinlock;
 extern volatile UBaseType_t uxSchedulerSuspended;
+extern volatile BaseType_t xSchedulerSuspendedFromCore;
 extern List_t xDelayedTaskList1;
 extern List_t xDelayedTaskList2;
 extern List_t * pxDelayedTaskList;
@@ -359,21 +360,23 @@ void test_granular_locks_tasks_vTaskInternalSetTimeOutState( void )
 /**
  * @brief eTaskConfirmSleepModeStatus - Confirm current task sleep mode status.
  *
- * The timeout state is set correctly.
+ * The caller suspended the scheduler and disabled interrupts. The function
+ * takes the kernel ISR lock with a FromISR mask and restores that mask, so it
+ * does not enable interrupts.
  *
  * <b>Coverage</b>
  * @code{c}
  * eSleepModeStatus eTaskConfirmSleepModeStatus( void )
  * {
  *     ...
- *     kernelENTER_CRITICAL();
+ *     uxSavedInterruptStatus = kernelENTER_CRITICAL_FROM_ISR();
  *     ...
  *     else if( xPendedTicks != 0U )
  *     {
  *         eReturn = eAbortSleep;
  *     }
  *     ...
- *     kernelEXIT_CRITICAL();
+ *     kernelEXIT_CRITICAL_FROM_ISR( uxSavedInterruptStatus );
  *     ...
  * }
  * @endcode
@@ -390,18 +393,20 @@ void test_granular_locks_tasks_eTaskConfirmSleepModeStatus_yield_pending( void )
     xNumOfOverflows = 0x11223344;
     xTickCount = 0x12345678;
     xPendedTicks = 1U;
+    uxSchedulerSuspended = 1U;
+    xSchedulerSuspendedFromCore = 0;
 
-    vFakePortDisableInterrupts_ExpectAndReturn( 0 );
-    vFakePortGetSpinlock_Expect( 0, &xTaskSpinlock );
+    ulFakePortSetInterruptMaskFromISR_ExpectAndReturn( 0x5A );
     vFakePortGetSpinlock_Expect( 0, &xISRSpinlock );
 
     vFakePortReleaseSpinlock_Expect( 0, &xISRSpinlock );
-    vFakePortReleaseSpinlock_Expect( 0, &xTaskSpinlock );
-    vFakePortEnableInterrupts_Expect();
+    vFakePortClearInterruptMaskFromISR_Expect( 0x5A );
 
     eReturn = eTaskConfirmSleepModeStatus();
 
     TEST_ASSERT_EQUAL( eAbortSleep, eReturn );
+
+    xSchedulerSuspendedFromCore = -1;
 }
 
 /**

@@ -74,6 +74,8 @@ extern volatile BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
 extern volatile TCB_t * pxCurrentTCBs[ configNUMBER_OF_CORES ];
 extern uint32_t xPortCriticalNestingCount[ configNUMBER_OF_CORES ];
 
+extern void vFakePortYieldStubCallback( int cmock_num_calls );
+
 /* ===========================  STATIC VARIABLES  =========================== */
 
 static TaskHandle_t xTaskHandles[ configNUMBER_OF_CORES ] = { NULL };
@@ -388,4 +390,118 @@ void test_granular_locks_single_priority_own_core_mark_switched_at_tick( void )
 
     prvAssertSwitchedOut( xCore );
     prvAssertNoLowerPriorityTaskRuns( 2 );
+}
+
+/* ==============  Wake by timeout or abort and the event list  ============= */
+
+static List_t xWakeEventList;
+static uint32_t ulWakeYieldRequests = 0U;
+static uint32_t ulWakeYieldRequestsAfterRemoval = 0U;
+
+/* Records whether the woken task was still on the event list when a core was
+ * asked to yield for it. */
+static void prvRecordEventListAtYieldCore( BaseType_t xCoreID )
+{
+    ( void ) xCoreID;
+
+    ulWakeYieldRequests++;
+
+    if( listLIST_IS_EMPTY( &xWakeEventList ) != pdFALSE )
+    {
+        ulWakeYieldRequestsAfterRemoval++;
+    }
+}
+
+/* Starts the scheduler with a task of priority 1 on every core. Blocks the
+ * task of core 0 on xWakeEventList with the given timeout, as a queue receive
+ * does, and raises its priority to 2 while it is blocked. Every other core then
+ * runs a task of a lower priority than the blocked task. Returns that task. */
+static TaskHandle_t prvBlockTaskOfCore0( TickType_t xTicksToWait )
+{
+    static portSPINLOCK_TYPE xDataGroupTaskSpinlock = portINIT_SPINLOCK_STATIC;
+    TaskHandle_t xWaiter = NULL;
+    BaseType_t xAlreadyYielded;
+    uint32_t i;
+
+    vListInitialise( &xWakeEventList );
+    xDataGroupTaskSpinlock.uxLockCount = 0;
+    ulWakeYieldRequests = 0U;
+    ulWakeYieldRequestsAfterRemoval = 0U;
+
+    ( void ) prvStart();
+
+    for( i = 0; i < configNUMBER_OF_CORES; i++ )
+    {
+        if( ( ( TCB_t * ) xTaskHandles[ i ] )->xTaskRunState == 0 )
+        {
+            xWaiter = xTaskHandles[ i ];
+        }
+    }
+
+    TEST_ASSERT_NOT_NULL( xWaiter );
+
+    vSetCurrentCore( 0 );
+    taskDATA_GROUP_LOCK( &xDataGroupTaskSpinlock );
+    vTaskPlaceOnEventList( &xWakeEventList, xTicksToWait );
+    xAlreadyYielded = taskDATA_GROUP_UNLOCK( &xDataGroupTaskSpinlock );
+    vFakePortYieldWithinAPI_Stub( vFakePortYieldStubCallback );
+
+    if( xAlreadyYielded == pdFALSE )
+    {
+        portYIELD_WITHIN_API();
+    }
+
+    TEST_ASSERT_EQUAL( eBlocked, eTaskGetState( xWaiter ) );
+
+    vTaskPrioritySet( xWaiter, 2 );
+
+    return xWaiter;
+}
+
+/* The cores were asked to yield for the woken task while it was still on the
+ * event list, and it is no longer on the list. */
+static void prvAssertYieldsBeforeEventListRemoval( TaskHandle_t xWaiter )
+{
+    TEST_ASSERT_TRUE( ulWakeYieldRequests > 0U );
+    TEST_ASSERT_EQUAL_MESSAGE( 0U, ulWakeYieldRequestsAfterRemoval,
+                               "A core was asked to yield after the woken task had left the event list" );
+    TEST_ASSERT_TRUE( listLIST_IS_EMPTY( &xWakeEventList ) );
+    TEST_ASSERT_NOT_EQUAL( eBlocked, eTaskGetState( xWaiter ) );
+    prvAssertNoLowerPriorityTaskRuns( 2 );
+}
+
+/**
+ * @brief The tick asks the cores that run a task of a lower priority to yield
+ * before it removes the task that it wakes by timeout from the event list.
+ *
+ * A task on another core checks the event list under the lock of its object
+ * only. If it finds the list empty, it wakes nothing and yields nothing, so its
+ * core must have been asked to yield by then.
+ */
+void test_granular_locks_single_priority_tick_wake_yields_before_event_list_removal( void )
+{
+    TaskHandle_t xWaiter = prvBlockTaskOfCore0( 1 );
+
+    vGranularLocksSetYieldCoreHook( prvRecordEventListAtYieldCore );
+    ( void ) xTaskIncrementTick();
+    vGranularLocksSetYieldCoreHook( NULL );
+
+    TEST_ASSERT_EQUAL( configNUMBER_OF_CORES - 1, ulWakeYieldRequests );
+    prvAssertYieldsBeforeEventListRemoval( xWaiter );
+}
+
+/**
+ * @brief xTaskAbortDelay() asks the cores that run a task of a lower priority
+ * to yield before it removes the task from the event list.
+ */
+void test_granular_locks_single_priority_abort_delay_yields_before_event_list_removal( void )
+{
+    TaskHandle_t xWaiter = prvBlockTaskOfCore0( 10 );
+
+    vGranularLocksSetYieldCoreHook( prvRecordEventListAtYieldCore );
+    TEST_ASSERT_EQUAL( pdPASS, xTaskAbortDelay( xWaiter ) );
+    vGranularLocksSetYieldCoreHook( NULL );
+
+    TEST_ASSERT_EQUAL( pdTRUE, ( ( TCB_t * ) xWaiter )->ucDelayAborted );
+    prvAssertYieldsBeforeEventListRemoval( xWaiter );
 }

@@ -37,6 +37,8 @@
 #undef configTOTAL_HEAP_SIZE
 #define configTOTAL_HEAP_SIZE               ( ( size_t ) 4096 )
 
+#define configSUPPORT_HEAP_REALLOC          1
+
 /* heap_4.c and heap_5.c share most of their code, so heap_4 is tested with
  * the heap protector and memory clearing disabled, and heap_5 with them
  * enabled. */

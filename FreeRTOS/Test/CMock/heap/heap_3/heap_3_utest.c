@@ -233,3 +233,100 @@ void test_vPortHeapResetState_DoesNothing( void )
 
     TEST_ASSERT_EQUAL( 0, xMallocCalls + xReallocCalls + xFreeCalls );
 }
+
+/* ===========================  pvPortRealloc()  =========================== */
+
+/**
+ * @brief A NULL pointer is passed on to realloc(), which allocates.
+ */
+void test_pvPortRealloc_NullPointerAllocates( void )
+{
+    void * pvBlock;
+
+    pvBlock = pvPortRealloc( NULL, heapUTEST_ALLOCATION_SIZE );
+
+    TEST_ASSERT_NOT_NULL( pvBlock );
+    TEST_ASSERT_EQUAL( 1, xReallocCalls );
+    TEST_ASSERT_NULL( pvLastPointer );
+    TEST_ASSERT_EQUAL( heapUTEST_ALLOCATION_SIZE, xLastSize );
+
+    /* Nothing was freed, so only the allocation is traced. */
+    TEST_ASSERT_EQUAL( 1, xHeapTraceEventCount );
+    TEST_ASSERT_EQUAL( eHeapTraceMalloc, xHeapTraceEvents[ 0 ].eType );
+    TEST_ASSERT_EQUAL_PTR( pvBlock, xHeapTraceEvents[ 0 ].pvAddress );
+
+    vPortFree( pvBlock );
+}
+
+/**
+ * @brief A size of zero frees the block and returns NULL, without leaving
+ * it to the C library, whose behaviour then is implementation defined.
+ */
+void test_pvPortRealloc_ZeroSizeFrees( void )
+{
+    void * pvBlock;
+
+    pvBlock = pvPortMalloc( heapUTEST_ALLOCATION_SIZE );
+
+    TEST_ASSERT_NULL( pvPortRealloc( pvBlock, 0 ) );
+    TEST_ASSERT_EQUAL( 0, xReallocCalls );
+    TEST_ASSERT_EQUAL( 1, xFreeCalls );
+    TEST_ASSERT_EQUAL_PTR( pvBlock, pvLastPointer );
+    TEST_ASSERT_EQUAL( 0, xMallocFailedHookCount );
+}
+
+/**
+ * @brief The block is resized by realloc(), and traced as a free of the old
+ * block and an allocation of the new.
+ */
+void test_pvPortRealloc_CallsRealloc( void )
+{
+    uint8_t * pucBlock;
+    uint8_t * pucReturn;
+
+    pucBlock = pvPortMalloc( heapUTEST_ALLOCATION_SIZE );
+    vHeapTestFill( pucBlock, heapUTEST_ALLOCATION_SIZE, 0x20 );
+    vHeapTestResetTrace();
+
+    pucReturn = pvPortRealloc( pucBlock, 2 * heapUTEST_ALLOCATION_SIZE );
+
+    TEST_ASSERT_NOT_NULL( pucReturn );
+    TEST_ASSERT_EQUAL( 1, xReallocCalls );
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvLastPointer );
+    TEST_ASSERT_EQUAL( 2 * heapUTEST_ALLOCATION_SIZE, xLastSize );
+    vHeapTestAssertFilled( pucReturn, heapUTEST_ALLOCATION_SIZE, 0x20 );
+
+    TEST_ASSERT_EQUAL( 2, xHeapTraceEventCount );
+    TEST_ASSERT_EQUAL( eHeapTraceFree, xHeapTraceEvents[ 0 ].eType );
+    TEST_ASSERT_EQUAL_PTR( pucBlock, xHeapTraceEvents[ 0 ].pvAddress );
+    TEST_ASSERT_EQUAL( eHeapTraceMalloc, xHeapTraceEvents[ 1 ].eType );
+    TEST_ASSERT_EQUAL_PTR( pucReturn, xHeapTraceEvents[ 1 ].pvAddress );
+    TEST_ASSERT_EQUAL( 2 * heapUTEST_ALLOCATION_SIZE, xHeapTraceEvents[ 1 ].xSize );
+
+    vPortFree( pucReturn );
+}
+
+/**
+ * @brief If realloc() fails, NULL is returned, the malloc failed hook is
+ * called and the block is left unchanged.
+ */
+void test_pvPortRealloc_FailureLeavesBlockUnchanged( void )
+{
+    uint8_t * pucBlock;
+
+    pucBlock = pvPortMalloc( heapUTEST_ALLOCATION_SIZE );
+    vHeapTestFill( pucBlock, heapUTEST_ALLOCATION_SIZE, 0x20 );
+    vHeapTestResetTrace();
+    xFailNextAllocation = pdTRUE;
+
+    TEST_ASSERT_NULL( pvPortRealloc( pucBlock, 2 * heapUTEST_ALLOCATION_SIZE ) );
+    TEST_ASSERT_EQUAL( 1, xMallocFailedHookCount );
+    vHeapTestAssertFilled( pucBlock, heapUTEST_ALLOCATION_SIZE, 0x20 );
+
+    /* The block was not freed, so only the failed allocation is traced. */
+    TEST_ASSERT_EQUAL( 1, xHeapTraceEventCount );
+    TEST_ASSERT_EQUAL( eHeapTraceMalloc, xHeapTraceEvents[ 0 ].eType );
+    TEST_ASSERT_NULL( xHeapTraceEvents[ 0 ].pvAddress );
+
+    vPortFree( pucBlock );
+}

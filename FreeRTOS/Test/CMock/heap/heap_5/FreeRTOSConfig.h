@@ -34,6 +34,8 @@
 
 #include <stddef.h>
 
+#define configSUPPORT_HEAP_REALLOC         1
+
 /* heap_4.c and heap_5.c share most of their code, so heap_5 is tested with
  * the heap protector and memory clearing enabled, and heap_4 with them
  * disabled. */

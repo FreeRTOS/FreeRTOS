@@ -34,6 +34,8 @@
 
 #include <stddef.h>
 
+#define configSUPPORT_HEAP_REALLOC    1
+
 /* Record allocations and frees so the tests can check them. */
 void vHeapTestTraceMalloc( void * pvAddress,
                            size_t xSize );

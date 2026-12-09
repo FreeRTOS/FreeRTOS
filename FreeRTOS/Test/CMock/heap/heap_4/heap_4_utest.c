@@ -486,3 +486,403 @@ void test_vPortHeapResetState_EmptiesHeap( void )
     TEST_ASSERT_EQUAL_PTR( pucBefore, pvPortMalloc( heapUTEST_ALLOCATION_SIZE ) );
     TEST_ASSERT_EQUAL( xFreeBytes - xBlockSize, xPortGetFreeHeapSize() );
 }
+
+/* ===========================  pvPortRealloc()  =========================== */
+
+/**
+ * @brief A NULL pointer is allocated as pvPortMalloc() would.
+ */
+void test_pvPortRealloc_NullPointerAllocates( void )
+{
+    size_t xFreeBytes;
+    uint8_t * pucReturn;
+
+    /* Initialise the heap before measuring the free space. */
+    vPortFree( pvPortMalloc( 1 ) );
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    pucReturn = pvPortRealloc( NULL, heapUTEST_ALLOCATION_SIZE );
+
+    TEST_ASSERT_NOT_NULL( pucReturn );
+    TEST_ASSERT_EQUAL( xFreeBytes - xBlockSize, xPortGetFreeHeapSize() );
+}
+
+/**
+ * @brief A size of zero frees the block and returns NULL.
+ */
+void test_pvPortRealloc_ZeroSizeFrees( void )
+{
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_NULL( pvPortRealloc( pucBlock, 0 ) );
+    TEST_ASSERT_EQUAL( xFreeBytes + xBlockSize, xPortGetFreeHeapSize() );
+    TEST_ASSERT_EQUAL( 0, xMallocFailedHookCount );
+}
+
+/**
+ * @brief Resizing to the same size leaves the block as it is.
+ */
+void test_pvPortRealloc_SameSizeKeepsBlock( void )
+{
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortRealloc( pucBlock, heapUTEST_ALLOCATION_SIZE ) );
+    TEST_ASSERT_EQUAL( xFreeBytes, xPortGetFreeHeapSize() );
+    vHeapTestAssertFilled( pucBlock, heapUTEST_ALLOCATION_SIZE, 0x20 );
+}
+
+/**
+ * @brief Shrinking by more than heapMINIMUM_BLOCK_SIZE splits off the excess,
+ * which can then be allocated.
+ */
+void test_pvPortRealloc_ShrinkSplitsExcess( void )
+{
+    const size_t xNewBlockSize = xBlockSize - heapUTEST_MINIMUM_BLOCK_SIZE - portBYTE_ALIGNMENT;
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( xNewBlockSize ) ) );
+    TEST_ASSERT_EQUAL( xFreeBytes + xBlockSize - xNewBlockSize, xPortGetFreeHeapSize() );
+    vHeapTestAssertFilled( pucBlock, heapUTEST_REQUEST_SIZE( xNewBlockSize ), 0x20 );
+
+    /* The excess is the lowest free block, so is used first. */
+    TEST_ASSERT_EQUAL_PTR( pucBlock + xNewBlockSize,
+                           pvPortMalloc( heapUTEST_REQUEST_SIZE( xBlockSize - xNewBlockSize ) ) );
+    vHeapTestAssertFilled( pucAfter, heapUTEST_ALLOCATION_SIZE, 0x30 );
+}
+
+/**
+ * @brief Shrinking by heapMINIMUM_BLOCK_SIZE or less is too small to split, so
+ * the block keeps its size.
+ */
+void test_pvPortRealloc_ShrinkKeepsExcessTooSmallToSplit( void )
+{
+    const size_t xNewBlockSize = xBlockSize - heapUTEST_MINIMUM_BLOCK_SIZE;
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( xNewBlockSize ) ) );
+    TEST_ASSERT_EQUAL( xFreeBytes, xPortGetFreeHeapSize() );
+    vHeapTestAssertFilled( pucBlock, heapUTEST_REQUEST_SIZE( xNewBlockSize ), 0x20 );
+}
+
+/**
+ * @brief Excess split off when shrinking is merged with a following free
+ * block.
+ */
+void test_pvPortRealloc_ShrinkMergesExcessWithFollowingBlock( void )
+{
+    HeapStats_t xStatsBefore, xStatsAfter;
+
+    prvAllocateBlocks();
+    vPortFree( pucAfter );
+    vPortGetHeapStats( &xStatsBefore );
+
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortRealloc( pucBlock, 1 ) );
+
+    vPortGetHeapStats( &xStatsAfter );
+    TEST_ASSERT_EQUAL( xStatsBefore.xNumberOfFreeBlocks, xStatsAfter.xNumberOfFreeBlocks );
+    TEST_ASSERT_EQUAL( xStatsBefore.xAvailableHeapSpaceInBytes + xBlockSize - heapUTEST_BLOCK_SIZE( 1 ),
+                       xStatsAfter.xAvailableHeapSpaceInBytes );
+}
+
+/**
+ * @brief Growing into a following free block that is used up exactly
+ * leaves the block in place.
+ */
+void test_pvPortRealloc_GrowIntoFollowingBlock( void )
+{
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    vPortFree( pucAfter );
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( 2 * xBlockSize ) ) );
+    TEST_ASSERT_EQUAL( xFreeBytes - xBlockSize, xPortGetFreeHeapSize() );
+    vHeapTestAssertFilled( pucBlock, heapUTEST_ALLOCATION_SIZE, 0x20 );
+    vHeapTestAssertFilled( pucGuard, heapUTEST_ALLOCATION_SIZE, 0x40 );
+}
+
+/**
+ * @brief Growing into a following free block larger than needed leaves the
+ * block in place and returns the excess.
+ */
+void test_pvPortRealloc_GrowIntoFollowingBlockSplitsExcess( void )
+{
+    const size_t xNewBlockSize = heapUTEST_BLOCK_SIZE( 3 * heapUTEST_ALLOCATION_SIZE );
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    vPortFree( pucAfter );
+    vPortFree( pucGuard );
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortRealloc( pucBlock, 3 * heapUTEST_ALLOCATION_SIZE ) );
+    TEST_ASSERT_EQUAL( xFreeBytes - ( xNewBlockSize - xBlockSize ), xPortGetFreeHeapSize() );
+    vHeapTestAssertFilled( pucBlock, heapUTEST_ALLOCATION_SIZE, 0x20 );
+    TEST_ASSERT_EQUAL_PTR( pucBlock + xNewBlockSize, pvPortMalloc( 1 ) );
+}
+
+/**
+ * @brief Growth that fits in the following free block does not use the
+ * preceding one, so the block is not moved.
+ */
+void test_pvPortRealloc_GrowPrefersFollowingBlock( void )
+{
+    prvAllocateBlocks();
+    vPortFree( pucBefore );
+    vPortFree( pucAfter );
+
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( 2 * xBlockSize ) ) );
+    TEST_ASSERT_EQUAL_PTR( pucBefore, pvPortMalloc( heapUTEST_ALLOCATION_SIZE ) );
+}
+
+/**
+ * @brief Growth that does not fit after the block moves it down into the
+ * preceding free block, keeping its contents and alignment.
+ */
+void test_pvPortRealloc_GrowIntoPrecedingBlock( void )
+{
+    size_t xFreeBytes;
+    uint8_t * pucReturn;
+
+    prvAllocateBlocks();
+    vPortFree( pucBefore );
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    pucReturn = pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( 2 * xBlockSize ) );
+
+    TEST_ASSERT_EQUAL_PTR( pucBefore, pucReturn );
+    TEST_ASSERT_EQUAL( 0, ( ( size_t ) pucReturn ) & portBYTE_ALIGNMENT_MASK );
+    TEST_ASSERT_EQUAL( xFreeBytes - xBlockSize, xPortGetFreeHeapSize() );
+    vHeapTestAssertFilled( pucReturn, heapUTEST_ALLOCATION_SIZE, 0x20 );
+    vHeapTestAssertFilled( pucAfter, heapUTEST_ALLOCATION_SIZE, 0x30 );
+
+    /* The free space after pucGuard is still in the free list. */
+    TEST_ASSERT_EQUAL_PTR( pucGuard + xBlockSize, pvPortMalloc( heapUTEST_ALLOCATION_SIZE ) );
+}
+
+/**
+ * @brief Moving into the preceding free block returns any excess.
+ */
+void test_pvPortRealloc_GrowIntoPrecedingBlockSplitsExcess( void )
+{
+    const size_t xNewBlockSize = ( 2 * xBlockSize ) - heapUTEST_MINIMUM_BLOCK_SIZE - portBYTE_ALIGNMENT;
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    vPortFree( pucBefore );
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_EQUAL_PTR( pucBefore, pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( xNewBlockSize ) ) );
+    TEST_ASSERT_EQUAL( xFreeBytes - ( xNewBlockSize - xBlockSize ), xPortGetFreeHeapSize() );
+    vHeapTestAssertFilled( pucBefore, heapUTEST_ALLOCATION_SIZE, 0x20 );
+    TEST_ASSERT_EQUAL_PTR( pucBefore + xNewBlockSize, pvPortMalloc( 1 ) );
+}
+
+/**
+ * @brief Growth that needs both neighboring free blocks merges all three.
+ */
+void test_pvPortRealloc_GrowIntoBothNeighbors( void )
+{
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    vPortFree( pucBefore );
+    vPortFree( pucAfter );
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_EQUAL_PTR( pucBefore, pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( 3 * xBlockSize ) ) );
+    TEST_ASSERT_EQUAL( xFreeBytes - ( 2 * xBlockSize ), xPortGetFreeHeapSize() );
+    vHeapTestAssertFilled( pucBefore, heapUTEST_ALLOCATION_SIZE, 0x20 );
+    vHeapTestAssertFilled( pucGuard, heapUTEST_ALLOCATION_SIZE, 0x40 );
+
+    /* Neither neighbor is left in the free list. */
+    TEST_ASSERT_EQUAL_PTR( pucGuard + xBlockSize, pvPortMalloc( heapUTEST_ALLOCATION_SIZE ) );
+}
+
+/**
+ * @brief Growth with no free neighbors moves the block to a new allocation
+ * and frees the old one.
+ */
+void test_pvPortRealloc_GrowMovesBlock( void )
+{
+    const size_t xNewBlockSize = heapUTEST_BLOCK_SIZE( 2 * heapUTEST_ALLOCATION_SIZE );
+    HeapStats_t xStatsBefore, xStatsAfter;
+    uint8_t * pucReturn;
+
+    prvAllocateBlocks();
+    vPortGetHeapStats( &xStatsBefore );
+
+    pucReturn = pvPortRealloc( pucBlock, 2 * heapUTEST_ALLOCATION_SIZE );
+
+    vPortGetHeapStats( &xStatsAfter );
+    TEST_ASSERT_EQUAL_PTR( pucGuard + xBlockSize, pucReturn );
+    vHeapTestAssertFilled( pucReturn, heapUTEST_ALLOCATION_SIZE, 0x20 );
+    TEST_ASSERT_EQUAL( xStatsBefore.xAvailableHeapSpaceInBytes - ( xNewBlockSize - xBlockSize ),
+                       xStatsAfter.xAvailableHeapSpaceInBytes );
+    TEST_ASSERT_EQUAL( xStatsBefore.xNumberOfSuccessfulAllocations + 1, xStatsAfter.xNumberOfSuccessfulAllocations );
+    TEST_ASSERT_EQUAL( xStatsBefore.xNumberOfSuccessfulFrees + 1, xStatsAfter.xNumberOfSuccessfulFrees );
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortMalloc( heapUTEST_ALLOCATION_SIZE ) );
+}
+
+/**
+ * @brief Free blocks that are not next to the block are not merged.
+ */
+void test_pvPortRealloc_GrowIgnoresFreeBlocksNotAdjacent( void )
+{
+    uint8_t * pucLow;
+
+    pucLow = pvPortMalloc( heapUTEST_ALLOCATION_SIZE );
+    prvAllocateBlocks();
+    vPortFree( pucLow );
+
+    TEST_ASSERT_EQUAL_PTR( pucGuard + xBlockSize, pvPortRealloc( pucBlock, 2 * heapUTEST_ALLOCATION_SIZE ) );
+    TEST_ASSERT_EQUAL_PTR( pucLow, pvPortMalloc( heapUTEST_ALLOCATION_SIZE ) );
+}
+
+/**
+ * @brief If the block cannot grow and there is no room to move it, NULL is
+ * returned and the block is left unchanged.
+ */
+void test_pvPortRealloc_FailureLeavesBlockUnchanged( void )
+{
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    prvExhaustHeap();
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_NULL( pvPortRealloc( pucBlock, 2 * heapUTEST_ALLOCATION_SIZE ) );
+    TEST_ASSERT_EQUAL( 1, xMallocFailedHookCount );
+    TEST_ASSERT_EQUAL( xFreeBytes, xPortGetFreeHeapSize() );
+    vHeapTestAssertFilled( pucBlock, heapUTEST_ALLOCATION_SIZE, 0x20 );
+
+    /* The block is still allocated, with its original size. */
+    vPortFree( pucBlock );
+    TEST_ASSERT_EQUAL( xFreeBytes + xBlockSize, xPortGetFreeHeapSize() );
+}
+
+/**
+ * @brief Sizes that overflow or that set the allocated bit fail, leaving the
+ * block unchanged.
+ */
+void test_pvPortRealloc_InvalidSizeLeavesBlockUnchanged( void )
+{
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_NULL( pvPortRealloc( pucBlock, SIZE_MAX ) );
+    TEST_ASSERT_NULL( pvPortRealloc( pucBlock, SIZE_MAX - heapUTEST_HEADER_SIZE ) );
+    TEST_ASSERT_NULL( pvPortRealloc( pucBlock, ( SIZE_MAX >> 1 ) + 1 ) );
+    TEST_ASSERT_EQUAL( 3, xMallocFailedHookCount );
+    TEST_ASSERT_EQUAL( xFreeBytes, xPortGetFreeHeapSize() );
+    vHeapTestAssertFilled( pucBlock, heapUTEST_ALLOCATION_SIZE, 0x20 );
+}
+
+/**
+ * @brief Passing a block that is not allocated asserts and returns NULL
+ * without changing the heap.
+ */
+void test_pvPortRealloc_FreedBlockAsserts( void )
+{
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    vPortFree( pucBlock );
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_NULL( pvPortRealloc( pucBlock, 2 * heapUTEST_ALLOCATION_SIZE ) );
+    TEST_ASSERT_GREATER_THAN( 0, xAssertionFailedCount );
+    TEST_ASSERT_EQUAL( xFreeBytes, xPortGetFreeHeapSize() );
+    TEST_ASSERT_EQUAL( 0, xMallocFailedHookCount );
+
+    xAssertionFailedCount = 0;
+}
+
+/**
+ * @brief A pointer whose header is not that of an allocated block asserts
+ * and returns NULL without changing the heap.
+ */
+void test_pvPortRealloc_CorruptHeaderAsserts( void )
+{
+    size_t xFreeBytes;
+
+    prvAllocateBlocks();
+    xFreeBytes = xPortGetFreeHeapSize();
+
+    TEST_ASSERT_NULL( pvPortRealloc( pvHeapTestCorruptBlock(), 2 * heapUTEST_ALLOCATION_SIZE ) );
+    TEST_ASSERT_GREATER_THAN( 0, xAssertionFailedCount );
+    TEST_ASSERT_EQUAL( xFreeBytes, xPortGetFreeHeapSize() );
+
+    xAssertionFailedCount = 0;
+}
+
+/**
+ * @brief Resizing in place does not count as a call to pvPortMalloc() or
+ * vPortFree() in the heap statistics.
+ */
+void test_pvPortRealloc_InPlaceDoesNotChangeCallCounts( void )
+{
+    HeapStats_t xStatsBefore, xStatsAfter;
+
+    prvAllocateBlocks();
+    vPortFree( pucBefore );
+    vPortFree( pucAfter );
+    vPortGetHeapStats( &xStatsBefore );
+
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( 2 * xBlockSize ) ) );
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortRealloc( pucBlock, 1 ) );
+    TEST_ASSERT_EQUAL_PTR( pucBefore, pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( 3 * xBlockSize ) ) );
+
+    vPortGetHeapStats( &xStatsAfter );
+    TEST_ASSERT_EQUAL( xStatsBefore.xNumberOfSuccessfulAllocations, xStatsAfter.xNumberOfSuccessfulAllocations );
+    TEST_ASSERT_EQUAL( xStatsBefore.xNumberOfSuccessfulFrees, xStatsAfter.xNumberOfSuccessfulFrees );
+}
+
+/**
+ * @brief Growing in place updates the minimum ever free heap size.
+ */
+void test_pvPortRealloc_UpdatesMinimumEverFreeSize( void )
+{
+    prvAllocateBlocks();
+    vPortFree( pucAfter );
+    xPortResetHeapMinimumEverFreeHeapSize();
+
+    TEST_ASSERT_EQUAL_PTR( pucBlock, pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( 2 * xBlockSize ) ) );
+    TEST_ASSERT_EQUAL( xPortGetFreeHeapSize(), xPortGetMinimumEverFreeHeapSize() );
+}
+
+/**
+ * @brief A resize in place is traced as freeing the old block followed by
+ * allocating the new one.
+ */
+void test_pvPortRealloc_TracesInPlaceResize( void )
+{
+    prvAllocateBlocks();
+    vPortFree( pucBefore );
+    vHeapTestResetTrace();
+
+    TEST_ASSERT_EQUAL_PTR( pucBefore, pvPortRealloc( pucBlock, heapUTEST_REQUEST_SIZE( 2 * xBlockSize ) ) );
+
+    TEST_ASSERT_EQUAL( 2, xHeapTraceEventCount );
+    TEST_ASSERT_EQUAL( eHeapTraceFree, xHeapTraceEvents[ 0 ].eType );
+    TEST_ASSERT_EQUAL_PTR( pucBlock, xHeapTraceEvents[ 0 ].pvAddress );
+    TEST_ASSERT_EQUAL( xBlockSize, xHeapTraceEvents[ 0 ].xSize );
+    TEST_ASSERT_EQUAL( eHeapTraceMalloc, xHeapTraceEvents[ 1 ].eType );
+    TEST_ASSERT_EQUAL_PTR( pucBefore, xHeapTraceEvents[ 1 ].pvAddress );
+    TEST_ASSERT_EQUAL( 2 * xBlockSize, xHeapTraceEvents[ 1 ].xSize );
+}

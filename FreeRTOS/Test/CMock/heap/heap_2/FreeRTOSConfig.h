@@ -37,6 +37,8 @@
 #undef configTOTAL_HEAP_SIZE
 #define configTOTAL_HEAP_SIZE              ( ( size_t ) 4096 )
 
+#define configSUPPORT_HEAP_REALLOC         1
+
 /* Test the code that clears freed memory. */
 #define configHEAP_CLEAR_MEMORY_ON_FREE    1
 

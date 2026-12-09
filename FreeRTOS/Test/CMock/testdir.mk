@@ -72,7 +72,7 @@ NO_DELETE : $(MOCK_HDR_LIST) $(MOCK_SRC_LIST) $(MOCK_OBJ_LIST)      \
 
 # preprocess proj files to expand macros for coverage
 $(PROJ_DIR)/%.i : $(KERNEL_DIR)/%.c
-    mkdir -p $(PROJ_DIR)
+    mkdir -p $(@D)
     $(CC) -E $< $(CPPFLAGS) -o $@
 
 # compile the project objects with coverage instrumented

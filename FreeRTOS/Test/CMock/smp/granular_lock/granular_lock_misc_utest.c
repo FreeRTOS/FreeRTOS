@@ -834,6 +834,22 @@ static UBaseType_t uxGiveDeferredAfterRequest = 0U;
 static BaseType_t xGiveHolderSuspendedInherited = pdFALSE;
 static BaseType_t xGiveHookActive = pdFALSE;
 
+/* The highest preemption count of the holder seen at an interrupt enable, for
+ * prvRecordHolderCountHook(). */
+static UBaseType_t uxGiveMaxCountAtEnable = 0U;
+
+/* Records the highest preemption count of the holder at every interrupt
+ * enable. The exit of the queue critical section of the give enables
+ * interrupts before it enables preemption, so the count there is 2 when the
+ * give keeps preemption disabled until the disinherit, and 1 otherwise. */
+static void prvRecordHolderCountHook( void )
+{
+    if( pxGiveHolder->uxPreemptionDisable > uxGiveMaxCountAtEnable )
+    {
+        uxGiveMaxCountAtEnable = pxGiveHolder->uxPreemptionDisable;
+    }
+}
+
 /* At every spinlock take, records whether the holder is in the suspended list
  * while its priority is still inherited. At the first take of the queue's ISR
  * spinlock by the holder's core, which is inside the critical section of the
@@ -931,10 +947,14 @@ void test_granular_locks_deferred_suspension_of_holder_after_disinherit( void )
     uxGiveDeferredAfterRequest = 0U;
     xGiveHolderSuspendedInherited = pdFALSE;
     vSetCurrentCore( xGiveHolderCore );
+    uxGiveMaxCountAtEnable = 0U;
     vGranularLocksSetGetSpinlockHook( prvSuspendHolderInGiveHook );
+    vGranularLocksSetEnableInterruptsHook( prvRecordHolderCountHook );
     TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutex ) );
+    vGranularLocksSetEnableInterruptsHook( NULL );
     vGranularLocksSetGetSpinlockHook( NULL );
 
+    TEST_ASSERT_EQUAL( 2U, uxGiveMaxCountAtEnable );
     TEST_ASSERT_EQUAL( pdTRUE, xGiveSuspendRequested );
     TEST_ASSERT_NOT_EQUAL( 0U, uxGiveDeferredAfterRequest );
     TEST_ASSERT_EQUAL( pdFALSE, xGiveHolderSuspendedInherited );
@@ -943,4 +963,91 @@ void test_granular_locks_deferred_suspension_of_holder_after_disinherit( void )
     TEST_ASSERT_EQUAL( 0U, pxW->uxDeferredStateChange );
     TEST_ASSERT_EQUAL( 0U, pxW->uxPreemptionDisable );
     TEST_ASSERT_NULL( xSemaphoreGetMutexHolder( xMutex ) );
+}
+
+/**
+ * @brief A mutex holder with an inherited priority that holds two mutexes
+ * gives the one it did not inherit through. That give does not lower its
+ * priority and leaves preemption enabled at the exit of the queue critical
+ * section. The give of the last mutex lowers the priority and keeps
+ * preemption disabled until the disinherit.
+ *
+ * Task W of priority 1 holds mutexes A and B, and task R of priority 3 blocks
+ * on A, so W inherits priority 3. W gives B, then A.
+ */
+void test_granular_locks_holder_of_two_mutexes_disables_preemption_on_last_give( void )
+{
+    SemaphoreHandle_t xMutexA;
+    SemaphoreHandle_t xMutexB;
+    Queue_t * pxQueueA;
+    TCB_t * pxW;
+    TCB_t * pxR;
+    BaseType_t xCoreW;
+    BaseType_t xCoreR;
+    uint32_t i;
+
+    xMutexA = xSemaphoreCreateMutex();
+    xMutexB = xSemaphoreCreateMutex();
+    TEST_ASSERT_NOT_NULL( xMutexA );
+    TEST_ASSERT_NOT_NULL( xMutexB );
+    pxQueueA = ( Queue_t * ) xMutexA;
+
+    /* W of priority 1, R of priority 3, and a task of priority 1 for each
+     * other core. */
+    xTaskCreate( vSmpTestTask, "W", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ 0 ] );
+    xTaskCreate( vSmpTestTask, "R", configMINIMAL_STACK_SIZE, NULL, 3, &xTaskHandles[ 1 ] );
+
+    for( i = 2; i < configNUMBER_OF_CORES; i++ )
+    {
+        xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ i ] );
+    }
+
+    vTaskStartScheduler();
+
+    pxW = ( TCB_t * ) xTaskHandles[ 0 ];
+    pxR = ( TCB_t * ) xTaskHandles[ 1 ];
+    pxGiveHolder = pxW;
+    xCoreW = pxW->xTaskRunState;
+    xCoreR = pxR->xTaskRunState;
+    TEST_ASSERT_TRUE( ( xCoreW >= 0 ) && ( xCoreR >= 0 ) );
+
+    /* W takes both mutexes. */
+    vSetCurrentCore( xCoreW );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutexA, 0 ) );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutexB, 0 ) );
+    TEST_ASSERT_EQUAL( 2U, pxW->uxMutexesHeld );
+
+    /* R blocks on A as xQueueSemaphoreTake() does, which raises the priority
+     * of W. */
+    vSetCurrentCore( xCoreR );
+    taskDATA_GROUP_LOCK( &( pxQueueA->xTaskSpinlock ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityInherit( pxQueueA->u.xSemaphore.xMutexHolder ) );
+    vTaskPlaceOnEventList( &( pxQueueA->xTasksWaitingToReceive ), portMAX_DELAY );
+    ( void ) taskDATA_GROUP_UNLOCK( &( pxQueueA->xTaskSpinlock ) );
+    portYIELD_WITHIN_API();
+    TEST_ASSERT_EQUAL( 3U, pxW->uxPriority );
+
+    /* W gives B. W still holds A, so its priority stays inherited. */
+    vSetCurrentCore( xCoreW );
+    uxGiveMaxCountAtEnable = 0U;
+    vGranularLocksSetEnableInterruptsHook( prvRecordHolderCountHook );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutexB ) );
+    vGranularLocksSetEnableInterruptsHook( NULL );
+
+    TEST_ASSERT_EQUAL( 1U, uxGiveMaxCountAtEnable );
+    TEST_ASSERT_EQUAL( 3U, pxW->uxPriority );
+    TEST_ASSERT_EQUAL( 1U, pxW->uxMutexesHeld );
+    TEST_ASSERT_EQUAL( 0U, pxW->uxPreemptionDisable );
+    TEST_ASSERT_NULL( xSemaphoreGetMutexHolder( xMutexB ) );
+
+    /* W gives A, its last mutex, and returns to its base priority. */
+    uxGiveMaxCountAtEnable = 0U;
+    vGranularLocksSetEnableInterruptsHook( prvRecordHolderCountHook );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutexA ) );
+    vGranularLocksSetEnableInterruptsHook( NULL );
+
+    TEST_ASSERT_EQUAL( 2U, uxGiveMaxCountAtEnable );
+    TEST_ASSERT_EQUAL( 1U, pxW->uxPriority );
+    TEST_ASSERT_EQUAL( 0U, pxW->uxMutexesHeld );
+    TEST_ASSERT_EQUAL( 0U, pxW->uxPreemptionDisable );
 }

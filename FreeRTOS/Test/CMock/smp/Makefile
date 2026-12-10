@@ -20,6 +20,7 @@ SUITES	+=	config_assert
 SUITES	+=	granular_lock
 SUITES	+=	granular_lock_single_priority
 SUITES	+=	granular_lock_no_lock_order_check
+SUITES	+=	granular_lock_run_time_stats
 
 # PROJECT and SUITE variables are determined based on path like so:
 #   $(UT_ROOT_DIR)/$(PROJECT)/$(SUITE)

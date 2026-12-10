@@ -34,10 +34,12 @@ test_MessageBuffer:PASS
 test_TaskNotification:PASS
 ...
 test_IntQueue:PASS
-Cycle 2: 19 PASS  0 FAIL
+Cycle 2: 26 PASS  0 FAIL
 ```
 
-After the configured run duration, a final summary is printed:
+After the configured run duration, a final summary is printed.  The default
+config runs 26 checks per cycle, `sdkconfig.ci.smp_multi_prio` 19 (see
+"Excluded tests"):
 
 ```
 -----------------------
@@ -48,7 +50,7 @@ Per-test totals (PASS / FAIL over 60 cycles):
   ...
   test_IntQueue              60 /     0
 
-1140 Tests 0 Failures
+1560 Tests 0 Failures
 OK
 -----------------------
 ```
@@ -59,11 +61,12 @@ OK
 | ---------------------- | ------- | ----------------------------------------------- |
 | `mainDEMO_DURATION_S`  | `180`   | Total runtime in seconds.  `0` runs unbounded.  |
 
-Override via `EXTRA_CFLAGS`:
+Override with the `EXTRA_CFLAGS` environment variable, which ESP-IDF reads when
+the project is configured, so a changed value needs a clean build:
 
 ```sh
-idf.py build -DEXTRA_CFLAGS="-DmainDEMO_DURATION_S=3600"   # 1 hour
-idf.py build -DEXTRA_CFLAGS="-DmainDEMO_DURATION_S=0"      # forever
+EXTRA_CFLAGS="-DmainDEMO_DURATION_S=3600" idf.py fullclean build   # 1 hour
+EXTRA_CFLAGS="-DmainDEMO_DURATION_S=0" idf.py fullclean build      # forever
 ```
 
 ## Config sweep

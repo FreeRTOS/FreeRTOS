@@ -76,7 +76,7 @@ void app_main( void )
                              0 );
 }
 
-/* Tick hook fires from each core's SysTick; restrict to Core 0 so the
+/* Tick hook fires from each core's tick interrupt; restrict to Core 0 so the
  * single-threaded ISR exercises don't race on shared state. */
 void vApplicationTickHook( void )
 {

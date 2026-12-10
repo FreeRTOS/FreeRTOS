@@ -117,7 +117,10 @@ void main_full( void )
     /* Scheduler is already running when this runs (the port has no
      * before-scheduler-starts hook).  Boost the calling task above
      * every demo priority so demo tasks created below queue without
-     * being dispatched mid-setup. */
+     * being dispatched mid-setup.  This holds on one core and with
+     * configRUN_MULTIPLE_PRIORITIES set to 0.  With it set to 1 another
+     * core runs each task as soon as it is created, and a task created at
+     * the priority of this task runs at once in every SMP config. */
     TaskHandle_t xCallingTask = xTaskGetCurrentTaskHandle();
     UBaseType_t uxCallerOriginalPriority = uxTaskPriorityGet( xCallingTask );
 

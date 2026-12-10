@@ -37,17 +37,31 @@ idf_component_register(
     PRIV_REQUIRES freertos
 )
 
+# These checks run after idf_component_register(), as the sdkconfig values are
+# not loaded in the early requirements pass.  Common/Minimal calls
+# portENTER_CRITICAL() without arguments, which only the SMP kernel provides.
+if(NOT CONFIG_FREERTOS_SMP)
+    message(FATAL_ERROR "The demo needs CONFIG_FREERTOS_SMP, which this ESP-IDF does not "
+                        "enable for the target, see README.md.")
+endif()
+
+# The sweep configs select the scheduling model with
+# CONFIG_FREERTOS_RUN_MULTIPLE_PRIORITIES, which only an ESP-IDF with the SMP
+# kernel of FreeRTOS/FreeRTOS-Kernel#1154 provides.  Without it the single
+# priority config would build as multiple priorities.  An option set to n is
+# defined as an empty variable, so NOT DEFINED matches only a missing option.
+if(NOT DEFINED CONFIG_FREERTOS_RUN_MULTIPLE_PRIORITIES)
+    message(FATAL_ERROR "This ESP-IDF has no CONFIG_FREERTOS_RUN_MULTIPLE_PRIORITIES. "
+                        "Build the demo with an ESP-IDF that holds the SMP kernel of "
+                        "FreeRTOS/FreeRTOS-Kernel#1154, see README.md.")
+endif()
+
 # Common/Minimal includes kernel headers by bare name (#include "FreeRTOS.h")
 # whereas ESP-IDF exposes them under a freertos/ prefix.  Add the kernel's
 # include/freertos directory so the bare includes resolve.
 idf_component_get_property(freertos_dir freertos COMPONENT_DIR)
-if(CONFIG_FREERTOS_SMP)
-    set(_kernel_subdir "FreeRTOS-Kernel-SMP")
-else()
-    set(_kernel_subdir "FreeRTOS-Kernel")
-endif()
 target_include_directories(${COMPONENT_LIB} PRIVATE
-    "${freertos_dir}/${_kernel_subdir}/include/freertos"
+    "${freertos_dir}/FreeRTOS-Kernel-SMP/include/freertos"
 )
 
 # StreamBufferDemo's prvInterruptTriggerLevelTest expects sub-tick-precise

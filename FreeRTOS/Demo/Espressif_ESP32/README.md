@@ -4,6 +4,21 @@ A port of the FreeRTOS `Common/Minimal` test bar to ESP-IDF.  A Check
 task polls each demo task's `xAreXxxStillRunning()` probe on a fixed
 cycle and reports per-test results in a Unity-style format.
 
+## Requirements
+
+The demo needs an ESP-IDF that builds the SMP kernel of
+FreeRTOS/FreeRTOS-Kernel#1154 and has the option
+`CONFIG_FREERTOS_RUN_MULTIPLE_PRIORITIES`.  ESP-IDF `master` has neither.  The
+branch `feature/freertos_smp_granular_locks_v4` of
+https://github.com/sudeep-mohanty/esp-idf has both:
+
+```sh
+git clone -b feature/freertos_smp_granular_locks_v4 --recursive https://github.com/sudeep-mohanty/esp-idf.git
+```
+
+With an ESP-IDF without the option the build stops with an error, so that the
+single priority config is not built as multiple priorities.
+
 ## Quickstart
 
 ```sh
@@ -69,21 +84,19 @@ idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.ci.smp_multi_prio" \
 `sdkconfig.defaults` already selects the primary config, so each sweep file
 carries only the setting it changes.
 
-The demo requires `CONFIG_FREERTOS_SMP=y`.  `Common/Minimal` calls
-`portENTER_CRITICAL()` with no arguments, which ESP-IDF's non-SMP FreeRTOS
-does not provide.
+The demo requires `CONFIG_FREERTOS_SMP=y`, and the build stops without it.
+`Common/Minimal` calls `portENTER_CRITICAL()` with no arguments, which
+ESP-IDF's non-SMP FreeRTOS does not provide.
 
 ## Multi-target support
 
-Add an SoC-specific overrides file alongside `sdkconfig.defaults.esp32`:
-
-```
-sdkconfig.defaults.esp32s3
-sdkconfig.defaults.esp32p4
-...
-```
-
-`idf.py set-target <target>` picks up the matching one.
+The ESP-IDF branch named above enables `CONFIG_FREERTOS_SMP` on ESP32,
+ESP32-S2, ESP32-S3, ESP32-S31, ESP32-P4, ESP32-C2, ESP32-C3, ESP32-C5,
+ESP32-C6, ESP32-C61, ESP32-H2 and ESP32-H21.  The two core sweeps need a target
+with two cores (ESP32, ESP32-S3, ESP32-S31, ESP32-P4).  The demo has been run
+on ESP32, ESP32-S31 and ESP32-P4.  Select the target with
+`idf.py set-target <target>`.  Settings for one target only go into
+`sdkconfig.defaults.<target>`, as for `sdkconfig.defaults.esp32`.
 
 ## Excluded tests
 

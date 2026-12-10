@@ -821,3 +821,126 @@ void test_granular_locks_confirm_sleep_mode_status_asserts_scheduler_suspended_b
     vSetCurrentCore( xOtherCore );
     ( void ) xTaskResumeAll();
 }
+
+/* The mutex holder, the queue whose ISR spinlock starts the suspension, and the
+ * cores of the holder and of the suspending task, for
+ * prvSuspendHolderInGiveHook(). */
+static TCB_t * pxGiveHolder = NULL;
+static Queue_t * pxGiveQueue = NULL;
+static BaseType_t xGiveHolderCore = -1;
+static BaseType_t xGiveSuspendCore = -1;
+static BaseType_t xGiveSuspendRequested = pdFALSE;
+static UBaseType_t uxGiveDeferredAfterRequest = 0U;
+static BaseType_t xGiveHolderSuspendedInherited = pdFALSE;
+static BaseType_t xGiveHookActive = pdFALSE;
+
+/* At every spinlock take, records whether the holder is in the suspended list
+ * while its priority is still inherited. At the first take of the queue's ISR
+ * spinlock by the holder's core, which is inside the critical section of the
+ * give, another core suspends the holder. */
+static void prvSuspendHolderInGiveHook( BaseType_t xCoreID,
+                                        portSPINLOCK_TYPE * pxSpinlock )
+{
+    if( xGiveHookActive == pdFALSE )
+    {
+        xGiveHookActive = pdTRUE;
+
+        if( ( listLIST_ITEM_CONTAINER( &( pxGiveHolder->xStateListItem ) ) == &xSuspendedTaskList ) &&
+            ( pxGiveHolder->uxPriority != pxGiveHolder->uxBasePriority ) )
+        {
+            xGiveHolderSuspendedInherited = pdTRUE;
+        }
+
+        if( ( xGiveSuspendRequested == pdFALSE ) &&
+            ( xCoreID == xGiveHolderCore ) &&
+            ( pxSpinlock == ( portSPINLOCK_TYPE * ) &( pxGiveQueue->xISRSpinlock ) ) )
+        {
+            xGiveSuspendRequested = pdTRUE;
+            vSetCurrentCore( xGiveSuspendCore );
+            vTaskSuspend( ( TaskHandle_t ) pxGiveHolder );
+            uxGiveDeferredAfterRequest = pxGiveHolder->uxDeferredStateChange;
+            vSetCurrentCore( xGiveHolderCore );
+        }
+
+        xGiveHookActive = pdFALSE;
+    }
+}
+
+/**
+ * @brief Another core suspends a mutex holder while the holder gives back a
+ * mutex whose waiter raised its priority. The suspension is deferred, and it is
+ * carried out only after the holder has returned to its base priority.
+ *
+ * Task W of priority 1 holds a mutex and task R of priority 3 blocks on it, so
+ * W inherits priority 3. W gives the mutex. Inside the critical section of the
+ * give, a third core suspends W, which defers the suspension because W runs
+ * with preemption disabled. Every spinlock take records whether W is in the
+ * suspended list at the inherited priority.
+ *
+ * Passing means the suspension was deferred, W was never suspended at the
+ * inherited priority, and W ends suspended at its base priority.
+ */
+void test_granular_locks_deferred_suspension_of_holder_after_disinherit( void )
+{
+    SemaphoreHandle_t xMutex;
+    TCB_t * pxW;
+    TCB_t * pxR;
+    BaseType_t xCoreR;
+    uint32_t i;
+
+    xMutex = xSemaphoreCreateMutex();
+    TEST_ASSERT_NOT_NULL( xMutex );
+    pxGiveQueue = ( Queue_t * ) xMutex;
+
+    /* W of priority 1, R of priority 3, and a task of priority 1 for each
+     * other core. */
+    xTaskCreate( vSmpTestTask, "W", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ 0 ] );
+    xTaskCreate( vSmpTestTask, "R", configMINIMAL_STACK_SIZE, NULL, 3, &xTaskHandles[ 1 ] );
+
+    for( i = 2; i < configNUMBER_OF_CORES; i++ )
+    {
+        xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ i ] );
+    }
+
+    vTaskStartScheduler();
+
+    pxW = ( TCB_t * ) xTaskHandles[ 0 ];
+    pxR = ( TCB_t * ) xTaskHandles[ 1 ];
+    pxGiveHolder = pxW;
+    xGiveHolderCore = pxW->xTaskRunState;
+    xCoreR = pxR->xTaskRunState;
+    xGiveSuspendCore = ( ( TCB_t * ) xTaskHandles[ 2 ] )->xTaskRunState;
+    TEST_ASSERT_TRUE( ( xGiveHolderCore >= 0 ) && ( xCoreR >= 0 ) && ( xGiveSuspendCore >= 0 ) );
+
+    /* W takes the mutex. */
+    vSetCurrentCore( xGiveHolderCore );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutex, 0 ) );
+
+    /* R blocks on the mutex as xQueueSemaphoreTake() does, which raises the
+     * priority of W. */
+    vSetCurrentCore( xCoreR );
+    taskDATA_GROUP_LOCK( &( pxGiveQueue->xTaskSpinlock ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityInherit( pxGiveQueue->u.xSemaphore.xMutexHolder ) );
+    vTaskPlaceOnEventList( &( pxGiveQueue->xTasksWaitingToReceive ), portMAX_DELAY );
+    ( void ) taskDATA_GROUP_UNLOCK( &( pxGiveQueue->xTaskSpinlock ) );
+    portYIELD_WITHIN_API();
+    TEST_ASSERT_EQUAL( 3U, pxW->uxPriority );
+
+    /* W gives the mutex, and the hook suspends W from the third core. */
+    xGiveSuspendRequested = pdFALSE;
+    uxGiveDeferredAfterRequest = 0U;
+    xGiveHolderSuspendedInherited = pdFALSE;
+    vSetCurrentCore( xGiveHolderCore );
+    vGranularLocksSetGetSpinlockHook( prvSuspendHolderInGiveHook );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutex ) );
+    vGranularLocksSetGetSpinlockHook( NULL );
+
+    TEST_ASSERT_EQUAL( pdTRUE, xGiveSuspendRequested );
+    TEST_ASSERT_NOT_EQUAL( 0U, uxGiveDeferredAfterRequest );
+    TEST_ASSERT_EQUAL( pdFALSE, xGiveHolderSuspendedInherited );
+    TEST_ASSERT_EQUAL_PTR( &xSuspendedTaskList, listLIST_ITEM_CONTAINER( &( pxW->xStateListItem ) ) );
+    TEST_ASSERT_EQUAL( 1U, pxW->uxPriority );
+    TEST_ASSERT_EQUAL( 0U, pxW->uxDeferredStateChange );
+    TEST_ASSERT_EQUAL( 0U, pxW->uxPreemptionDisable );
+    TEST_ASSERT_NULL( xSemaphoreGetMutexHolder( xMutex ) );
+}

@@ -319,3 +319,80 @@ void test_granular_locks_preemption_enable_by_handle_yields_marked_core( void )
     verifySmpTask( &xReadyTask, eRunning, xTaskCore );
     verifySmpTask( &xTaskHandles[ 0 ], eReady, taskTASK_NOT_RUNNING );
 }
+
+/**
+ * @brief A task whose preemption is disabled by handle before the scheduler
+ * starts runs with preemption disabled. A lower priority set by another core
+ * only marks its core to yield, and the enable by handle takes the yield.
+ */
+void test_granular_locks_preemption_disable_by_handle_before_scheduler_start( void )
+{
+    TaskHandle_t xReadyTask = NULL;
+    TCB_t * pxTCB;
+    uint32_t i;
+
+    /* The test task at priority 2, every other core at priority 3, and a ready
+     * task at priority 1 that has no core. */
+    xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 2, &xTaskHandles[ 0 ] );
+
+    for( i = 1; i < ( configNUMBER_OF_CORES - 1U ); i++ )
+    {
+        xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 3, &xTaskHandles[ i ] );
+    }
+
+    xTaskCreate( vSmpTestTask, "Ready", configMINIMAL_STACK_SIZE, NULL, 1, &xReadyTask );
+
+    pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+    vTaskPreemptionDisable( xTaskHandles[ 0 ] );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+
+    vTaskStartScheduler();
+
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+    xTaskCore = pxTCB->xTaskRunState;
+    TEST_ASSERT_TRUE( ( xTaskCore >= 0 ) && ( xTaskCore < configNUMBER_OF_CORES ) );
+    xOtherCore = ( xTaskCore + 1 ) % configNUMBER_OF_CORES;
+
+    /* The task is not switched out, its core is only marked to yield. */
+    vSetCurrentCore( xOtherCore );
+    vTaskPrioritySet( xTaskHandles[ 0 ], 0 );
+    TEST_ASSERT_EQUAL( TEST_TASK_SCHEDULED_TO_YIELD, pxTCB->xTaskRunState );
+
+    vTaskPreemptionEnable( xTaskHandles[ 0 ] );
+
+    TEST_ASSERT_EQUAL( 0U, pxTCB->uxPreemptionDisable );
+    verifySmpTask( &xReadyTask, eRunning, xTaskCore );
+    verifySmpTask( &xTaskHandles[ 0 ], eReady, taskTASK_NOT_RUNNING );
+}
+
+/**
+ * @brief Before the scheduler starts, the preemption count of a task given by
+ * its handle nests, a suspension of the task is not deferred, and lowering the
+ * count to zero requests no yield.
+ */
+void test_granular_locks_preemption_count_by_handle_before_scheduler_start( void )
+{
+    TCB_t * pxTCB;
+    uint32_t i;
+
+    xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ 0 ] );
+    pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+
+    vTaskPreemptionDisable( xTaskHandles[ 0 ] );
+    vTaskPreemptionDisable( xTaskHandles[ 0 ] );
+    vTaskPreemptionEnable( xTaskHandles[ 0 ] );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+
+    vTaskSuspend( xTaskHandles[ 0 ] );
+    TEST_ASSERT_EQUAL( eSuspended, eTaskGetState( xTaskHandles[ 0 ] ) );
+    TEST_ASSERT_EQUAL( 0U, pxTCB->uxDeferredStateChange );
+
+    vTaskResume( xTaskHandles[ 0 ] );
+    TEST_ASSERT_EQUAL( pdFALSE, xTaskPreemptionEnableWithYieldStatus( xTaskHandles[ 0 ] ) );
+    TEST_ASSERT_EQUAL( 0U, pxTCB->uxPreemptionDisable );
+
+    for( i = 0; i < configNUMBER_OF_CORES; i++ )
+    {
+        TEST_ASSERT_EQUAL( pdFALSE, xYieldPendings[ i ] );
+    }
+}

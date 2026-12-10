@@ -387,7 +387,6 @@ void test_granular_locks_preemption_count_by_handle_before_scheduler_start( void
     TEST_ASSERT_EQUAL( eSuspended, eTaskGetState( xTaskHandles[ 0 ] ) );
     TEST_ASSERT_EQUAL( 0U, pxTCB->uxDeferredStateChange );
 
-    vTaskResume( xTaskHandles[ 0 ] );
     TEST_ASSERT_EQUAL( pdFALSE, xTaskPreemptionEnableWithYieldStatus( xTaskHandles[ 0 ] ) );
     TEST_ASSERT_EQUAL( 0U, pxTCB->uxPreemptionDisable );
 

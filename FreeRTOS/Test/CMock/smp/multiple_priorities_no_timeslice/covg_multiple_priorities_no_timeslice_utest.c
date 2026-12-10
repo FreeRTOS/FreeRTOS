@@ -206,8 +206,8 @@ void vApplicationGetPassiveIdleTaskMemory( StaticTask_t ** ppxIdleTaskTCBBuffer,
 /**
  * @brief vTaskPreemptionEnable - Enable preemption of a task when scheduler is not running.
  *
- * The preemption disable count of the task is not changed before the scheduler
- * starts.
+ * The preemption disable count of a task given by its handle is lowered also
+ * before the scheduler starts, and no yield is requested.
  *
  * <b>Coverage</b>
  * @code{c}
@@ -237,7 +237,7 @@ void test_coverage_vTaskPreemptionEnable_scheduler_not_running( void )
     vTaskPreemptionEnable( &xTaskTCB );
 
     /* Validation. */
-    TEST_ASSERT_EQUAL( 1U, xTaskTCB.uxPreemptionDisable );
+    TEST_ASSERT_EQUAL( 0U, xTaskTCB.uxPreemptionDisable );
 }
 
 /**

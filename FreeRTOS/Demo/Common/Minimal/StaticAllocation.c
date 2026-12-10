@@ -67,6 +67,12 @@
 /* The number of times the software timer will execute before stopping itself. */
     #define staticMAX_TIMER_CALLBACK_EXECUTIONS    ( 5 )
 
+/* With more than one core the timer test waits for the timer service task by
+ * pending a function call on it. */
+    #if ( configNUMBER_OF_CORES > 1 ) && ( INCLUDE_xTimerPendFunctionCall != 1 )
+        #error StaticAllocation.c needs INCLUDE_xTimerPendFunctionCall set to 1 when configNUMBER_OF_CORES is more than 1
+    #endif
+
 
 /*-----------------------------------------------------------*/
 
@@ -171,6 +177,33 @@
  */
     static void prvSanityCheckCreatedEventGroup( EventGroupHandle_t xEventGroup );
 
+    #if ( configNUMBER_OF_CORES > 1 )
+
+/*
+ * Waits until a task created by prvCreateAndDeleteStaticallyAllocatedTasks()
+ * has suspended itself and no core runs it any more.
+ */
+        static void prvWaitForSelfSuspension( TaskHandle_t xTask );
+
+/*
+ * Waits until the timer service task has processed every timer command this
+ * task sent before the call.
+ */
+        static void prvWaitForTimerCommands( void );
+
+/*
+ * Waits until a timer of prvCreateAndDeleteStaticallyAllocatedTimers() has
+ * stopped itself.
+ */
+        static void prvWaitForTimerToStop( TimerHandle_t xTimer );
+
+/*
+ * Run by the timer service task for prvWaitForTimerCommands().
+ */
+        static void prvTimerCommandsDone( void * pvParameter1,
+                                          uint32_t ulParameter2 );
+    #endif /* if ( configNUMBER_OF_CORES > 1 ) */
+
 /*-----------------------------------------------------------*/
 
 /* StaticTask_t is a publicly accessible structure that has the same size and
@@ -197,6 +230,12 @@
 
 /* A variable that gets set to pdTRUE if an error is detected. */
     static volatile BaseType_t xErrorOccurred = pdFALSE;
+
+    #if ( configNUMBER_OF_CORES > 1 )
+
+/* Set by prvTimerCommandsDone() in the timer service task. */
+        static volatile BaseType_t xTimerCommandsDone = pdFALSE;
+    #endif
 
 /*-----------------------------------------------------------*/
 
@@ -578,9 +617,9 @@
     {
         TimerHandle_t xTimer;
 
-/* Passed to the timer as its ID, so it has to outlive the timer: xTimerDelete()
- * only queues the delete, so a callback can still reach this address after this
- * function returns.  Only one task calls this function. */
+/* Passed to the timer as its ID.  It is static, as the timer service task can
+ * still run the callback after xTimerDelete() returns, until it processes the
+ * delete.  Only one task calls this function. */
         static UBaseType_t uxVariableToIncrement;
         const TickType_t xTimerPeriod = pdMS_TO_TICKS( 20 );
         BaseType_t xReturned;
@@ -591,8 +630,9 @@
  * dependent on the architecture and configuration file settings) without breaking
  * the strict data hiding policy by exposing the real timer internals.  This
  * StaticTimer_t variable is passed into the xTimerCreateStatic() function calls
- * within this function. */
-        StaticTimer_t xTimerBuffer;
+ * within this function.  It is static for the same reason as
+ * uxVariableToIncrement. */
+        static StaticTimer_t xTimerBuffer;
 
         /* Create the software time.  xTimerCreateStatic() has an extra parameter
          * than the normal xTimerCreate() API function.  The parameter is a pointer to
@@ -624,17 +664,16 @@
 
         vTaskDelay( xTimerPeriod * staticMAX_TIMER_CALLBACK_EXECUTIONS );
 
-        /* By now the timer should have expired staticMAX_TIMER_CALLBACK_EXECUTIONS
-         * times, and then stopped itself.  xTimerStart() only posts a command, so
-         * the period starts when the timer service task processes it - which has
-         * happened by now only where a higher priority task cannot run at the
-         * same time as this one. */
-        #if ( configNUMBER_OF_CORES == 1 ) || ( configRUN_MULTIPLE_PRIORITIES == 0 )
-            if( uxVariableToIncrement != staticMAX_TIMER_CALLBACK_EXECUTIONS )
-            {
-                xErrorOccurred = __LINE__;
-            }
+        #if ( configNUMBER_OF_CORES > 1 )
+            prvWaitForTimerToStop( xTimer );
         #endif
+
+        /* By now the timer should have expired staticMAX_TIMER_CALLBACK_EXECUTIONS
+         * times, and then stopped itself. */
+        if( uxVariableToIncrement != staticMAX_TIMER_CALLBACK_EXECUTIONS )
+        {
+            xErrorOccurred = __LINE__;
+        }
 
         /* Finished with the timer, delete it. */
         xReturned = xTimerDelete( xTimer, staticDONT_BLOCK );
@@ -645,6 +684,20 @@
         {
             xErrorOccurred = __LINE__;
         }
+
+        /* With more than one core the timer service task can run after this
+         * task, so the delete is not processed yet.  The next call of this
+         * function must not initialise the timer buffer before that, so the
+         * delete is sent again until the queue takes it, and processed. */
+        #if ( configNUMBER_OF_CORES > 1 )
+            while( xReturned != pdPASS )
+            {
+                vTaskDelay( 1 );
+                xReturned = xTimerDelete( xTimer, staticDONT_BLOCK );
+            }
+
+            prvWaitForTimerCommands();
+        #endif
 
         /* Just to show the check task that this task is still executing. */
         uxCycleCounter++;
@@ -672,12 +725,14 @@
 
             vTaskDelay( xTimerPeriod * staticMAX_TIMER_CALLBACK_EXECUTIONS );
 
-            #if ( configNUMBER_OF_CORES == 1 ) || ( configRUN_MULTIPLE_PRIORITIES == 0 )
-                if( uxVariableToIncrement != staticMAX_TIMER_CALLBACK_EXECUTIONS )
-                {
-                    xErrorOccurred = __LINE__;
-                }
+            #if ( configNUMBER_OF_CORES > 1 )
+                prvWaitForTimerToStop( xTimer );
             #endif
+
+            if( uxVariableToIncrement != staticMAX_TIMER_CALLBACK_EXECUTIONS )
+            {
+                xErrorOccurred = __LINE__;
+            }
 
             xReturned = xTimerDelete( xTimer, staticDONT_BLOCK );
 
@@ -685,6 +740,18 @@
             {
                 xErrorOccurred = __LINE__;
             }
+
+            /* The timer must be freed before this function returns, as for
+             * the statically allocated timer above. */
+            #if ( configNUMBER_OF_CORES > 1 )
+                while( xReturned != pdPASS )
+                {
+                    vTaskDelay( 1 );
+                    xReturned = xTimerDelete( xTimer, staticDONT_BLOCK );
+                }
+
+                prvWaitForTimerCommands();
+            #endif
         }
         #endif /* if ( configSUPPORT_DYNAMIC_ALLOCATION == 1 ) */
     }
@@ -740,10 +807,8 @@
 
 /* The variable that will hold the TCB of tasks created by this function.  See
  * the comments above the declaration of the xCreatorTaskTCBBuffer variable for
- * more information.  This is static because vTaskDelete() only tears a task down
- * immediately when that task is not running: with more than one core the created
- * task can still be running on the other core, leaving the kernel referencing a
- * control block whose stack frame has been reused. */
+ * more information.  It is static, so that it does not depend on the task
+ * being freed before this function returns. */
         static StaticTask_t xTCBBuffer;
 
 /* This buffer that will be used as the stack of tasks created by this function.
@@ -771,18 +836,27 @@
         {
             xErrorOccurred = __LINE__;
         }
+        else
+        {
+            /* With more than one core the created task runs on another core,
+             * and can still run there after this task sees it suspended.
+             * vTaskDelete() frees a running task only when the Idle task runs,
+             * so the next call of this function could otherwise create a task in
+             * buffers the kernel still references. */
+            #if ( configNUMBER_OF_CORES > 1 )
+                prvWaitForSelfSuspension( xCreatedTask );
+            #endif
 
-        #if ( configNUMBER_OF_CORES == 1 ) || ( configRUN_MULTIPLE_PRIORITIES == 0 )
-            else if( eTaskGetState( xCreatedTask ) != eSuspended )
+            if( eTaskGetState( xCreatedTask ) != eSuspended )
             {
                 /* The created task had a higher priority so should have executed and
                  * suspended itself by now. */
                 xErrorOccurred = __LINE__;
             }
-        #endif
-        else
-        {
-            vTaskDelete( xCreatedTask );
+            else
+            {
+                vTaskDelete( xCreatedTask );
+            }
         }
 
         /* Now do the same using a dynamically allocated task to ensure the delete
@@ -800,25 +874,111 @@
                 uxTaskPriorityGet( NULL ) + 1, /* The priority of the task. */
                 &xCreatedTask );               /* Handle of the task being created. */
 
-            #if ( configNUMBER_OF_CORES == 1 ) || ( configRUN_MULTIPLE_PRIORITIES == 0 )
-                if( eTaskGetState( xCreatedTask ) != eSuspended )
-                {
-                    xErrorOccurred = __LINE__;
-                }
-            #endif
-
             configASSERT( xReturned == pdPASS );
 
             if( xReturned != pdPASS )
             {
                 xErrorOccurred = __LINE__;
             }
+            else
+            {
+                #if ( configNUMBER_OF_CORES > 1 )
+                    prvWaitForSelfSuspension( xCreatedTask );
+                #endif
 
-            vTaskDelete( xCreatedTask );
+                if( eTaskGetState( xCreatedTask ) != eSuspended )
+                {
+                    xErrorOccurred = __LINE__;
+                }
+
+                vTaskDelete( xCreatedTask );
+            }
         }
         #endif /* if ( configSUPPORT_DYNAMIC_ALLOCATION == 1 ) */
     }
 /*-----------------------------------------------------------*/
+
+    #if ( configNUMBER_OF_CORES > 1 )
+        static void prvWaitForSelfSuspension( TaskHandle_t xTask )
+        {
+            BaseType_t xCore;
+            BaseType_t xWait;
+
+            /* The state is read before the cores, as a suspended task does not
+             * start to run again. */
+            do
+            {
+                xWait = pdFALSE;
+
+                if( eTaskGetState( xTask ) != eSuspended )
+                {
+                    xWait = pdTRUE;
+                }
+                else
+                {
+                    for( xCore = 0; xCore < ( BaseType_t ) configNUMBER_OF_CORES; xCore++ )
+                    {
+                        if( xTaskGetCurrentTaskHandleForCore( xCore ) == xTask )
+                        {
+                            xWait = pdTRUE;
+                        }
+                    }
+                }
+
+                if( xWait != pdFALSE )
+                {
+                    vTaskDelay( 1 );
+                }
+            } while( xWait != pdFALSE );
+        }
+/*-----------------------------------------------------------*/
+
+        static void prvTimerCommandsDone( void * pvParameter1,
+                                          uint32_t ulParameter2 )
+        {
+            ( void ) pvParameter1;
+            ( void ) ulParameter2;
+
+            xTimerCommandsDone = pdTRUE;
+        }
+/*-----------------------------------------------------------*/
+
+        static void prvWaitForTimerCommands( void )
+        {
+            /* The timer command queue is first in first out, so the timer
+             * service task runs prvTimerCommandsDone() only after it has
+             * processed the commands sent before it. */
+            xTimerCommandsDone = pdFALSE;
+
+            while( xTimerPendFunctionCall( prvTimerCommandsDone, NULL, 0, staticDONT_BLOCK ) != pdPASS )
+            {
+                vTaskDelay( 1 );
+            }
+
+            while( xTimerCommandsDone == pdFALSE )
+            {
+                vTaskDelay( 1 );
+            }
+        }
+/*-----------------------------------------------------------*/
+
+        static void prvWaitForTimerToStop( TimerHandle_t xTimer )
+        {
+            /* With more than one core the timer service task can run the last
+             * callback, and the stop that the callback sends, after this task
+             * wakes from its delay.  Once the start command is processed the
+             * timer stays active until that stop is processed, and the stop is
+             * processed before the next expiry, so the callback count is final
+             * when the timer is no longer active. */
+            prvWaitForTimerCommands();
+
+            while( xTimerIsTimerActive( xTimer ) != pdFALSE )
+            {
+                vTaskDelay( 1 );
+            }
+        }
+/*-----------------------------------------------------------*/
+    #endif /* if ( configNUMBER_OF_CORES > 1 ) */
 
     static void prvStaticallyAllocatedTask( void * pvParameters )
     {

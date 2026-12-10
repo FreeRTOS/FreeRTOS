@@ -76,8 +76,11 @@ static volatile UBaseType_t uxTasksRunningAtStart = 0;
  * be legitimate for several tasks to remain undeleted for a short period.  There
  * may also be a few other unexpected tasks if, for example, the tasks that test
  * static allocation are also being used.  The worst case is the two suicidal
- * tasks, plus on more than one core the two tasks the static allocation tests
- * delete while they still run on another core, plus one awaiting the Idle task. */
+ * tasks, plus one awaiting the Idle task.  On more than one core two more are
+ * allowed.  The task that a suicidal task deletes can still run on another
+ * core, and then also waits for the Idle task.  The task that the static
+ * allocation tests create stays alive while its creator waits for it to stop
+ * running on another core. */
 #if ( configNUMBER_OF_CORES == 1 )
     static const UBaseType_t uxMaxNumberOfExtraTasksRunning = 3;
 #else

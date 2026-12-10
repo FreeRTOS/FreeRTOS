@@ -448,7 +448,9 @@ void test_granular_locks_priority_disinherit_of_inherited_priority( void )
     TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityInherit( xTaskHandles[ 1 ] ) );
     TEST_ASSERT_EQUAL( 2U, pxHolder->uxPriority );
 
+    /* The give lowers the held count in the queue critical section first. */
     vSetCurrentCore( xHolderCore );
+    TEST_ASSERT_EQUAL( pdTRUE, xTaskDecrementMutexHeldCount( xTaskHandles[ 1 ] ) );
     TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityDisinherit( xTaskHandles[ 1 ] ) );
 
     TEST_ASSERT_EQUAL( 1U, pxHolder->uxPriority );
@@ -632,9 +634,12 @@ void test_granular_locks_priority_disinherit_inherited_takes_kernel_lock( void )
     TEST_ASSERT_EQUAL( 2U, pxHolder->uxPriority );
     TEST_ASSERT_EQUAL( &( pxReadyTasksLists[ 2 ] ), listLIST_ITEM_CONTAINER( &( pxHolder->xStateListItem ) ) );
 
+    /* The give lowers the held count in the queue critical section first. */
+    vSetCurrentCore( xHolderCore );
+    TEST_ASSERT_EQUAL( pdTRUE, xTaskDecrementMutexHeldCount( xTaskHandles[ 1 ] ) );
+
     ulKernelTaskLockTakes = 0U;
     vGranularLocksSetGetSpinlockHook( prvCountKernelTaskLockTakes );
-    vSetCurrentCore( xHolderCore );
     TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityDisinherit( xTaskHandles[ 1 ] ) );
     vGranularLocksSetGetSpinlockHook( NULL );
 
@@ -670,6 +675,9 @@ void test_granular_locks_priority_disinherit_not_inherited_takes_no_kernel_lock(
     vSetCurrentCore( xHolderCore );
     TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutex, 0 ) );
     TEST_ASSERT_EQUAL( 1U, pxHolder->uxMutexesHeld );
+
+    /* The give lowers the held count in the queue critical section first. */
+    TEST_ASSERT_EQUAL( pdFALSE, xTaskDecrementMutexHeldCount( xTaskHandles[ 1 ] ) );
 
     ulKernelTaskLockTakes = 0U;
     vGranularLocksSetGetSpinlockHook( prvCountKernelTaskLockTakes );

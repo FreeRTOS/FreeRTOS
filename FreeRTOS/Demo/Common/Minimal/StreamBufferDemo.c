@@ -1202,8 +1202,16 @@ static void prvInterruptTriggerLevelTest( void * pvParameters )
             if( xErrorDetected == pdFALSE )
             {
                 /* Increment the cycle counter so the 'check' task knows this test
-                 * is still running without error. */
-                ulInterruptTriggerCounter++;
+                 * is still running without error.  With more than one core the
+                 * checks above accept a short read of any length, so a read of
+                 * no bytes is not counted, and an interrupt that stops sending
+                 * stops the counter. */
+                #if ( configNUMBER_OF_CORES > 1 )
+                    if( xBytesReceived > 0 )
+                #endif
+                {
+                    ulInterruptTriggerCounter++;
+                }
             }
 
             /* Tidy up ready for the next loop. */

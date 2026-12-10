@@ -219,6 +219,16 @@ static portTASK_FUNCTION( prvSemaphoreTest, pvParameters )
                 sError = pdTRUE;
             }
 
+            /* A polling task that takes the semaphore again at once leaves the
+             * other polling task only the ticks that preempt it between the give
+             * and the next take.  It yields to give that task more chances to
+             * take it.  The yield does not guarantee that the other task takes
+             * it, but it makes a check period without a take unlikely. */
+            if( pxParameters->xBlockTime == ( TickType_t ) 0 )
+            {
+                taskYIELD();
+            }
+
             if( sError == pdFALSE )
             {
                 if( sCheckVariableToUse < semtstNUM_TASKS )

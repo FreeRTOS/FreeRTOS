@@ -1,0 +1,3 @@
+# ESP32-family-specific overrides on top of sdkconfig.defaults.
+# Each new target adds its own sdkconfig.defaults.<target> next to this file;
+# `idf.py set-target <target>` picks up the matching one automatically.

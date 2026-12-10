@@ -56,6 +56,12 @@
  * interrupt. */
 #define intsemMAX_COUNT                         3
 
+/* With more than one core the master task waits for the state of the slave
+ * task before it resumes it and before it checks its inherited priority. */
+#if ( configNUMBER_OF_CORES > 1 ) && ( INCLUDE_eTaskGetState != 1 )
+    #error IntSemTest.c needs INCLUDE_eTaskGetState set to 1 when configNUMBER_OF_CORES is more than 1
+#endif
+
 /*-----------------------------------------------------------*/
 
 /*
@@ -69,6 +75,18 @@
  * separate mutex to that given by the interrupt.
  */
 static void vInterruptMutexSlaveTask( void * pvParameters );
+
+/*
+ * With more than one core, waits until the slave task has suspended itself and
+ * no core runs it, so that vTaskResume() takes effect.
+ */
+static void prvWaitForSlaveToSuspend( void );
+
+/*
+ * With more than one core, waits until the slave task has blocked on the mutex
+ * that this task holds.
+ */
+static void prvWaitForSlaveToBlock( void );
 static void vInterruptMutexMasterTask( void * pvParameters );
 
 /*
@@ -172,11 +190,73 @@ static void vInterruptMutexMasterTask( void * pvParameters )
 }
 /*-----------------------------------------------------------*/
 
+static void prvWaitForSlaveToSuspend( void )
+{
+    /* With more than one core and configRUN_MULTIPLE_PRIORITIES set to 1 the
+     * slave can still be giving the mutex back, or running on another core
+     * after it is placed in the Suspended state, when this task starts the next
+     * round.  vTaskResume() of a task that is not suspended does nothing, and
+     * the slave would then never block on the mutex.  The state is read before
+     * the cores, as a suspended task does not start to run again. */
+    #if ( configNUMBER_OF_CORES > 1 )
+        BaseType_t xCore;
+        BaseType_t xWait;
+
+        do
+        {
+            xWait = pdFALSE;
+
+            if( eTaskGetState( xSlaveHandle ) != eSuspended )
+            {
+                xWait = pdTRUE;
+            }
+            else
+            {
+                for( xCore = 0; xCore < ( BaseType_t ) configNUMBER_OF_CORES; xCore++ )
+                {
+                    if( xTaskGetCurrentTaskHandleForCore( xCore ) == xSlaveHandle )
+                    {
+                        xWait = pdTRUE;
+                    }
+                }
+            }
+
+            if( xWait != pdFALSE )
+            {
+                vTaskDelay( 1 );
+            }
+        } while( xWait != pdFALSE );
+    #endif
+}
+/*-----------------------------------------------------------*/
+
+static void prvWaitForSlaveToBlock( void )
+{
+    /* With more than one core and configRUN_MULTIPLE_PRIORITIES set to 1 the
+     * resumed slave runs on another core, and raises the priority of this task
+     * only when it blocks on the mutex. */
+    #if ( configNUMBER_OF_CORES > 1 )
+        while( eTaskGetState( xSlaveHandle ) != eBlocked )
+        {
+            vTaskDelay( 1 );
+        }
+    #endif
+}
+/*-----------------------------------------------------------*/
+
 static void prvTakeAndGiveInTheSameOrder( void )
 {
+    prvWaitForSlaveToSuspend();
+
     /* Ensure the slave is suspended, and that this task is running at the
-     * lower priority as expected as the start conditions. */
-    #if ( INCLUDE_eTaskGetState == 1 )
+     * lower priority as expected as the start conditions.
+     *
+     * The peer-state assertions below hold on a single core only.  A task that
+     * has published its suspended state has not necessarily left
+     * vTaskSuspend(), and priority inheritance raises the holder to the
+     * waiter's priority inside xSemaphoreTake() before the waiter blocks - so
+     * on another core the peer is legitimately seen still running. */
+    #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
     {
         configASSERT( eTaskGetState( xSlaveHandle ) == eSuspended );
     }
@@ -199,11 +279,13 @@ static void prvTakeAndGiveInTheSameOrder( void )
 
     /* The slave has the higher priority so should now have executed and
      * blocked on the semaphore. */
-    #if ( INCLUDE_eTaskGetState == 1 )
+    #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
     {
         configASSERT( eTaskGetState( xSlaveHandle ) == eBlocked );
     }
     #endif /* INCLUDE_eTaskGetState */
+
+    prvWaitForSlaveToBlock();
 
     /* This task should now have inherited the priority of the slave
      * task. */
@@ -263,7 +345,7 @@ static void prvTakeAndGiveInTheSameOrder( void )
         xErrorDetected = __LINE__;
     }
 
-    #if ( INCLUDE_eTaskGetState == 1 )
+    #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
     {
         configASSERT( eTaskGetState( xSlaveHandle ) == eSuspended );
     }
@@ -276,9 +358,11 @@ static void prvTakeAndGiveInTheSameOrder( void )
 
 static void prvTakeAndGiveInTheOppositeOrder( void )
 {
+    prvWaitForSlaveToSuspend();
+
     /* Ensure the slave is suspended, and that this task is running at the
      * lower priority as expected as the start conditions. */
-    #if ( INCLUDE_eTaskGetState == 1 )
+    #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
     {
         configASSERT( eTaskGetState( xSlaveHandle ) == eSuspended );
     }
@@ -301,11 +385,13 @@ static void prvTakeAndGiveInTheOppositeOrder( void )
 
     /* The slave has the higher priority so should now have executed and
      * blocked on the semaphore. */
-    #if ( INCLUDE_eTaskGetState == 1 )
+    #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
     {
         configASSERT( eTaskGetState( xSlaveHandle ) == eBlocked );
     }
     #endif /* INCLUDE_eTaskGetState */
+
+    prvWaitForSlaveToBlock();
 
     /* This task should now have inherited the priority of the slave
      * task. */
@@ -485,8 +571,13 @@ void vInterruptSemaphorePeriodicTest( void )
              * in the other gives for code coverage reasons. */
             xSemaphoreGiveFromISR( xISRMutex, NULL );
 
-            /* Second give attempt should fail. */
-            configASSERT( xSemaphoreGiveFromISR( xISRMutex, &xHigherPriorityTaskWoken ) == pdFAIL );
+            /* Second give attempt should fail.  On more than one core the
+             * master task can take the mutex between the two gives. */
+            #if ( configNUMBER_OF_CORES == 1 )
+                {
+                    configASSERT( xSemaphoreGiveFromISR( xISRMutex, &xHigherPriorityTaskWoken ) == pdFAIL );
+                }
+            #endif /* configNUMBER_OF_CORES */
         }
 
         if( xOkToGiveCountingSemaphore != pdFALSE )

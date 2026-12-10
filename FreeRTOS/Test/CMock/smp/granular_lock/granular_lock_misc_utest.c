@@ -1051,3 +1051,110 @@ void test_granular_locks_holder_of_two_mutexes_disables_preemption_on_last_give(
     TEST_ASSERT_EQUAL( 0U, pxW->uxMutexesHeld );
     TEST_ASSERT_EQUAL( 0U, pxW->uxPreemptionDisable );
 }
+
+/* The mutex that the holder gives, the mutex that the waiter times out on, the
+ * waiter, and its core, for prvTimeoutOnOtherMutexHook(). */
+static Queue_t * pxGivenQueue = NULL;
+static Queue_t * pxWaitedQueue = NULL;
+static TCB_t * pxTimeoutWaiter = NULL;
+static BaseType_t xTimeoutWaiterCore = -1;
+static BaseType_t xTimeoutDone = pdFALSE;
+static UBaseType_t uxHeldCountAtTimeout = 0U;
+
+/* At the first interrupt enable after the given mutex is released, which is in
+ * the exit of the queue critical section of the give, the waiter times out on
+ * the other mutex on its own core, as the timeout path of xQueueSemaphoreTake()
+ * does it. */
+static void prvTimeoutOnOtherMutexHook( void )
+{
+    BaseType_t xHolderCore;
+
+    if( ( xTimeoutDone == pdFALSE ) && ( pxGivenQueue->u.xSemaphore.xMutexHolder == NULL ) )
+    {
+        xTimeoutDone = pdTRUE;
+        xHolderCore = ( BaseType_t ) portGET_CORE_ID();
+        uxHeldCountAtTimeout = pxGiveHolder->uxMutexesHeld;
+
+        vSetCurrentCore( xTimeoutWaiterCore );
+        taskDATA_GROUP_LOCK( &( pxWaitedQueue->xTaskSpinlock ) );
+        ( void ) uxListRemove( &( pxTimeoutWaiter->xEventListItem ) );
+        vTaskPriorityDisinheritAfterTimeout( ( TaskHandle_t ) pxGiveHolder, tskIDLE_PRIORITY );
+        ( void ) taskDATA_GROUP_UNLOCK( &( pxWaitedQueue->xTaskSpinlock ) );
+        vSetCurrentCore( xHolderCore );
+    }
+}
+
+/**
+ * @brief A waiter on one mutex of a holder of two mutexes times out on another
+ * core while the holder gives the other mutex. The held count the timeout reads
+ * no longer includes the given mutex, so the timeout returns the holder to its
+ * base priority.
+ *
+ * Task H of priority 1 holds mutexes A and B, and task W of priority 3 blocks
+ * on B, so H inherits priority 3. H gives A. In the exit of the queue critical
+ * section of that give, after A is released, W times out on B on its own core.
+ * H then holds only B and nothing waits for B, so the timeout lowers H to
+ * priority 1.
+ */
+void test_granular_locks_waiter_timeout_during_give_of_other_mutex( void )
+{
+    SemaphoreHandle_t xMutexA;
+    SemaphoreHandle_t xMutexB;
+    TCB_t * pxH;
+    uint32_t i;
+
+    xMutexA = xSemaphoreCreateMutex();
+    xMutexB = xSemaphoreCreateMutex();
+    TEST_ASSERT_NOT_NULL( xMutexA );
+    TEST_ASSERT_NOT_NULL( xMutexB );
+    pxGivenQueue = ( Queue_t * ) xMutexA;
+    pxWaitedQueue = ( Queue_t * ) xMutexB;
+
+    /* H of priority 1, W of priority 3, and a task of priority 1 for each
+     * other core. */
+    xTaskCreate( vSmpTestTask, "H", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ 0 ] );
+    xTaskCreate( vSmpTestTask, "W", configMINIMAL_STACK_SIZE, NULL, 3, &xTaskHandles[ 1 ] );
+
+    for( i = 2; i < configNUMBER_OF_CORES; i++ )
+    {
+        xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ i ] );
+    }
+
+    vTaskStartScheduler();
+
+    pxH = ( TCB_t * ) xTaskHandles[ 0 ];
+    pxTimeoutWaiter = ( TCB_t * ) xTaskHandles[ 1 ];
+    pxGiveHolder = pxH;
+    xGiveHolderCore = pxH->xTaskRunState;
+    xTimeoutWaiterCore = pxTimeoutWaiter->xTaskRunState;
+    TEST_ASSERT_TRUE( ( xGiveHolderCore >= 0 ) && ( xTimeoutWaiterCore >= 0 ) );
+
+    /* H takes both mutexes. */
+    vSetCurrentCore( xGiveHolderCore );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutexA, 0 ) );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutexB, 0 ) );
+
+    /* W blocks on B as xQueueSemaphoreTake() does, which raises the priority
+     * of H. */
+    vSetCurrentCore( xTimeoutWaiterCore );
+    taskDATA_GROUP_LOCK( &( pxWaitedQueue->xTaskSpinlock ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityInherit( pxWaitedQueue->u.xSemaphore.xMutexHolder ) );
+    vTaskPlaceOnEventList( &( pxWaitedQueue->xTasksWaitingToReceive ), portMAX_DELAY );
+    ( void ) taskDATA_GROUP_UNLOCK( &( pxWaitedQueue->xTaskSpinlock ) );
+    portYIELD_WITHIN_API();
+    TEST_ASSERT_EQUAL( 3U, pxH->uxPriority );
+
+    /* H gives A, and the hook times W out on B. */
+    xTimeoutDone = pdFALSE;
+    uxHeldCountAtTimeout = 0U;
+    vSetCurrentCore( xGiveHolderCore );
+    vGranularLocksSetEnableInterruptsHook( prvTimeoutOnOtherMutexHook );
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutexA ) );
+    vGranularLocksSetEnableInterruptsHook( NULL );
+
+    TEST_ASSERT_EQUAL( pdTRUE, xTimeoutDone );
+    TEST_ASSERT_EQUAL( 1U, uxHeldCountAtTimeout );
+    TEST_ASSERT_EQUAL( 1U, pxH->uxPriority );
+    TEST_ASSERT_EQUAL( 1U, pxH->uxMutexesHeld );
+    TEST_ASSERT_EQUAL_PTR( pxH, xSemaphoreGetMutexHolder( xMutexB ) );
+}

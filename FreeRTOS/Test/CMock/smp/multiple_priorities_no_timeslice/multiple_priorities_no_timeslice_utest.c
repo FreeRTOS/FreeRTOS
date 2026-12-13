@@ -2826,6 +2826,15 @@ void test_task_preemption_disable_before_scheduler_start( void )
 
     vTaskPreemptionEnable( xTaskHandles[ 0 ] );
     TEST_ASSERT_EQUAL( 0U, pxTCB->uxPreemptionDisable );
+
+    /* With preemption enabled, the medium priority task that the high priority
+     * task preempted runs in place of the low priority task. */
+    verifySmpTask( &xTaskHandles[ 0 ], eReady, taskTASK_NOT_RUNNING );
+
+    for( i = 1; i <= configNUMBER_OF_CORES; i++ )
+    {
+        TEST_ASSERT_EQUAL( eRunning, eTaskGetState( xTaskHandles[ i ] ) );
+    }
 }
 
 /**

@@ -5,10 +5,10 @@ license: "MIT"
 
 dependencies:
   - name: "FreeRTOS-Kernel"
-    version: "895928"
+    version: "bf6aa3b"
     repository:
       type: "git"
-      url: "https://github.com/FreeRTOS/FreeRTOS-Kernel.git"
+      url: "https://github.com/sudeep-mohanty/FreeRTOS-Kernel.git"
       path: "FreeRTOS/Source"
 
   - name: "FreeRTOS-Plus-TCP"

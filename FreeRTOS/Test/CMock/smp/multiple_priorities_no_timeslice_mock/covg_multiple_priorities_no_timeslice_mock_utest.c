@@ -362,14 +362,15 @@ void test_coverage_vTaskPrioritySet_non_running_state( void )
 /**
  * @brief vTaskPrioritySet - sets the priority
  *
- * This test verifies that the current task is not
- * preempted by any other task of higher priority.
+ * This test verifies that a running task whose preemption is disabled is not
+ * preempted when its priority is lowered. Without granular locks no yield is
+ * requested for its core.
  *
  * <b>Coverage</b>
  * @code{c}
- * if( pxTCB->xPreemptionDisable == pdFALSE )
+ * if( pxTCB->uxPreemptionDisable == 0U )
  * @endcode
- * ( pxTCB->xPreemptionDisable == pdFALSE ) is false.
+ * ( pxTCB->uxPreemptionDisable == 0U ) is false.
  */
 void test_coverage_vTaskPrioritySet_running_state( void )
 {
@@ -378,11 +379,10 @@ void test_coverage_vTaskPrioritySet_running_state( void )
     /* Setup the variables and structure. */
     xTaskTCBs[ 0 ].uxPriority = 4;
     xTaskTCBs[ 0 ].uxBasePriority = 4;
-    xTaskTCBs[ 0 ].xPreemptionDisable = pdTRUE;
+    xTaskTCBs[ 0 ].uxPreemptionDisable = 1U;
     xTaskTCBs[ 0 ].xTaskRunState = 1;
-
-    BaseType_t xYieldRequired = pdFALSE;
-    BaseType_t xYieldForTask = pdFALSE;
+    pxCurrentTCBs[ 1 ] = &xTaskTCBs[ 0 ];
+    xYieldPendings[ 1 ] = pdFALSE;
 
     vFakeAssert_Ignore();
     vFakePortCheckIfInISR_StopIgnore();
@@ -396,8 +396,9 @@ void test_coverage_vTaskPrioritySet_running_state( void )
     vTaskPrioritySet( &xTaskTCBs[ 0 ], 2 );
 
     /* Validation. */
-    TEST_ASSERT_EQUAL( pdFALSE, xYieldRequired );
-    TEST_ASSERT_EQUAL( pdFALSE, xYieldForTask );
+    TEST_ASSERT_EQUAL( 2, xTaskTCBs[ 0 ].uxPriority );
+    TEST_ASSERT_EQUAL( pdFALSE, xYieldPendings[ 1 ] );
+    TEST_ASSERT_EQUAL( 1, xTaskTCBs[ 0 ].xTaskRunState ); /* Not asked to yield. */
 }
 
 /**
@@ -423,13 +424,19 @@ void test_coverage_prvYieldCore_core_id_ne_current_coreid( void )
 
     task.xTaskRunState = 1;   /* running on core 1 */
     task2.xTaskRunState = -2; /* running on core 2 taskTASK_YIELDING  */
+    task.uxPreemptionDisable = 1U;
+    task2.uxPreemptionDisable = 0U;
     xTaskHandle = &task;
     pxCurrentTCBs[ 0 ] = &task;
     pxCurrentTCBs[ 1 ] = &task;
     pxCurrentTCBs[ 2 ] = &task2;
     xSchedulerRunning = pdTRUE;
 
-    /* Test Expectations */
+    /* A yield was pended for core 1 while preemption of task was disabled. */
+    xYieldPendings[ 1 ] = pdTRUE;
+
+    /* Test Expectations. The count changes and the yield is requested in one
+     * critical section. */
     vFakePortEnterCriticalSection_Expect();
     /* Entering prvYieldCore */
     vFakePortGetCoreID_ExpectAndReturn( 2 );
@@ -466,13 +473,19 @@ void test_coverage_prvYieldCore_runstate_eq_yielding( void )
 
     task.xTaskRunState = 1;   /* running on core 1 */
     task2.xTaskRunState = -2; /* running on core 2 taskTASK_YIELDING  */
+    task.uxPreemptionDisable = 1U;
+    task2.uxPreemptionDisable = 0U;
     xTaskHandle = &task;
     pxCurrentTCBs[ 0 ] = &task;
     pxCurrentTCBs[ 1 ] = &task2;
     pxCurrentTCBs[ 2 ] = &task2;
     xSchedulerRunning = pdTRUE;
 
-    /* Test Expectations */
+    /* A yield was pended for core 1 while preemption of task was disabled. */
+    xYieldPendings[ 1 ] = pdTRUE;
+
+    /* Test Expectations. The count changes and the yield is requested in one
+     * critical section. */
     vFakePortEnterCriticalSection_Expect();
     /* Entering prvYieldCore */
     vFakePortGetCoreID_ExpectAndReturn( 2 );
@@ -563,7 +576,7 @@ void test_coverage_vTaskPreemptionDisable_null_handle( void )
     vTaskPreemptionDisable( NULL );
 
     /* Test Verifications */
-    TEST_ASSERT_EQUAL( pdTRUE, pxCurrentTCBs[ 0 ]->xPreemptionDisable );
+    TEST_ASSERT_EQUAL( pdTRUE, pxCurrentTCBs[ 0 ]->uxPreemptionDisable );
 }
 
 /**

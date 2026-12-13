@@ -2783,6 +2783,52 @@ void test_task_preemption_verification( void )
 }
 
 /**
+ * @brief Preemption of the low priority task is disabled by its handle before
+ * the scheduler starts. The task starts with preemption disabled, so a resumed
+ * high priority task preempts a medium priority task instead. The enable by
+ * handle lowers the count to zero.
+ *
+ * #define configRUN_MULTIPLE_PRIORITIES                    1
+ * #define configUSE_TIME_SLICING                           0
+ * #define configUSE_CORE_AFFINITY                          1
+ * #define configUSE_TASK_PREEMPTION_DISABLE                1
+ * #define configNUMBER_OF_CORES                            (N > 1)
+ */
+void test_task_preemption_disable_before_scheduler_start( void )
+{
+    TaskHandle_t xTaskHandles[ configNUMBER_OF_CORES + 1 ] = { NULL };
+    TCB_t * pxTCB;
+    uint32_t i;
+
+    xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ 0 ] );
+
+    for( i = 1; i < configNUMBER_OF_CORES; i++ )
+    {
+        xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 2, &xTaskHandles[ i ] );
+    }
+
+    xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 3, &xTaskHandles[ i ] );
+    vTaskSuspend( xTaskHandles[ i ] );
+
+    pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+    vTaskPreemptionDisable( xTaskHandles[ 0 ] );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+
+    vTaskStartScheduler();
+
+    verifySmpTask( &xTaskHandles[ 0 ], eRunning, ( configNUMBER_OF_CORES - 1 ) );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+
+    vTaskResume( xTaskHandles[ i ] );
+
+    verifySmpTask( &xTaskHandles[ i ], eRunning, ( configNUMBER_OF_CORES - 2 ) );
+    verifySmpTask( &xTaskHandles[ 0 ], eRunning, ( configNUMBER_OF_CORES - 1 ) );
+
+    vTaskPreemptionEnable( xTaskHandles[ 0 ] );
+    TEST_ASSERT_EQUAL( 0U, pxTCB->uxPreemptionDisable );
+}
+
+/**
  * @brief AWS_IoT-FreeRTOS_SMP_TC-72
  * A single task of low priority will be created. A medium priority task will be
  * created for each remaining available CPU core. After the scheduler has been

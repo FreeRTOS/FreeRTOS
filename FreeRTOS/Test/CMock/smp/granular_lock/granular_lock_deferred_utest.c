@@ -671,8 +671,6 @@ void test_granular_locks_deferred_suspension_cancelled_marked_core_other_core( v
     vSetCurrentCore( xOtherCore );
     vTaskPreemptionEnable( xTaskHandles[ 0 ] );
 
-    vGranularLocksSetDisableInterruptsHook( NULL );
-
     /* The ready task can only run on the task's core after a cross-core yield
      * to that core. */
     TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
@@ -1082,5 +1080,9 @@ void test_granular_locks_block_mark_cleared_when_woken_during_serve( void )
     vTaskSwitchContext( xTaskCore );
 
     TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
+
+    ( void ) taskDATA_GROUP_UNLOCK( &xLock );
+    TEST_ASSERT_EQUAL_UINT32( 0U, xLock.uxLockCount );
     TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
 }

@@ -26,6 +26,7 @@
 /*! @file granular_lock_utest_common.c */
 
 /* C runtime includes. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -459,6 +460,36 @@ void granularLocksSetUp( void )
         /* Setup timer task memory callback. */
         vApplicationGetTimerTaskMemory_StubWithCallback( prvApplicationGetTimerTaskMemory );
     #endif
+}
+
+BaseType_t xGranularLocksSourceLineHolds( const char * pcFile,
+                                          int lLine,
+                                          const char * pcText )
+{
+    char cChunk[ 512 ];
+    FILE * pxFile = fopen( pcFile, "r" );
+    int lCurrent = 1;
+    BaseType_t xHolds = pdFALSE;
+
+    TEST_ASSERT_NOT_NULL( pxFile );
+
+    while( ( lCurrent <= lLine ) && ( xHolds == pdFALSE ) &&
+           ( fgets( cChunk, sizeof( cChunk ), pxFile ) != NULL ) )
+    {
+        if( ( lCurrent == lLine ) && ( strstr( cChunk, pcText ) != NULL ) )
+        {
+            xHolds = pdTRUE;
+        }
+
+        if( strchr( cChunk, '\n' ) != NULL )
+        {
+            lCurrent++;
+        }
+    }
+
+    ( void ) fclose( pxFile );
+
+    return xHolds;
 }
 
 void granularLocksTearDown( void )

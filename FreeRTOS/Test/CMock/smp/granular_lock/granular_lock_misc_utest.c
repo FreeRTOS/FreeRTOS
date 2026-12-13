@@ -91,8 +91,12 @@ static TaskHandle_t xHookWaiter = NULL;
 static BaseType_t xHookCore = -1;
 static BaseType_t xHookCalled = pdFALSE;
 
-/* The failed assertions of a case that counts them. */
+/* The failed assertions of a case that counts them, and the file and line of
+ * the first TEST_MAX_ASSERT_LINES of them. */
+#define TEST_MAX_ASSERT_LINES    8U
 static uint32_t ulAssertFailures = 0U;
+static const char * pcAssertFiles[ TEST_MAX_ASSERT_LINES ];
+static int lAssertLines[ TEST_MAX_ASSERT_LINES ];
 
 /* The takes of the kernel task spinlock that the spinlock hook counted. */
 static uint32_t ulKernelTaskLockTakes = 0U;
@@ -464,14 +468,36 @@ static void prvCountAssertFailures( bool x,
                                     int line,
                                     int cmock_num_calls )
 {
-    ( void ) file;
-    ( void ) line;
     ( void ) cmock_num_calls;
 
     if( x == false )
     {
+        if( ulAssertFailures < TEST_MAX_ASSERT_LINES )
+        {
+            pcAssertFiles[ ulAssertFailures ] = file;
+            lAssertLines[ ulAssertFailures ] = line;
+        }
+
         ulAssertFailures++;
     }
+}
+
+/* Returns pdTRUE if one of the recorded failed assertions is in tasks.c on a
+ * line that holds pcText. */
+static BaseType_t prvTasksAssertOn( const char * pcText )
+{
+    uint32_t i;
+
+    for( i = 0; ( i < ulAssertFailures ) && ( i < TEST_MAX_ASSERT_LINES ); i++ )
+    {
+        if( ( strstr( pcAssertFiles[ i ], "tasks.c" ) != NULL ) &&
+            ( xGranularLocksSourceLineHolds( pcAssertFiles[ i ], lAssertLines[ i ], pcText ) == pdTRUE ) )
+        {
+            return pdTRUE;
+        }
+    }
+
+    return pdFALSE;
 }
 
 /**
@@ -825,6 +851,7 @@ void test_granular_locks_confirm_sleep_mode_status_asserts_scheduler_suspended_b
     portENABLE_INTERRUPTS();
 
     TEST_ASSERT_GREATER_OR_EQUAL_UINT32( 1U, ulAssertFailures );
+    TEST_ASSERT_TRUE( prvTasksAssertOn( "configASSERT( xSchedulerSuspendedFromCore == ( BaseType_t ) portGET_CORE_ID() );" ) );
 
     vSetCurrentCore( xOtherCore );
     ( void ) xTaskResumeAll();

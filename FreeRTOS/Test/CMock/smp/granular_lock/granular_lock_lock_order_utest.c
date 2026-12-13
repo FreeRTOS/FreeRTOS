@@ -59,8 +59,12 @@
 
 static TaskHandle_t xTaskHandles[ configNUMBER_OF_CORES ] = { NULL };
 
-/* The failed assertions of tasks.c since the last reset. */
+/* The failed assertions of tasks.c since the last reset, and the lines of the
+ * first TEST_MAX_ASSERT_LINES of them. */
+#define TEST_MAX_ASSERT_LINES    8U
 static uint32_t ulTasksAssertFailures = 0U;
+static const char * pcTasksAssertFile = NULL;
+static int lTasksAssertLines[ TEST_MAX_ASSERT_LINES ];
 
 /* ============================  Unity Fixtures  ============================ */
 
@@ -69,13 +73,35 @@ static void prvCountTasksAssertFailures( bool x,
                                          int line,
                                          int cmock_num_calls )
 {
-    ( void ) line;
     ( void ) cmock_num_calls;
 
     if( ( x == false ) && ( strstr( file, "tasks.c" ) != NULL ) )
     {
+        if( ulTasksAssertFailures < TEST_MAX_ASSERT_LINES )
+        {
+            pcTasksAssertFile = file;
+            lTasksAssertLines[ ulTasksAssertFailures ] = line;
+        }
+
         ulTasksAssertFailures++;
     }
+}
+
+/* Returns pdTRUE if one of the recorded failed assertions of tasks.c is the
+ * data group lock order check. */
+static BaseType_t prvLockOrderCheckAsserted( void )
+{
+    uint32_t i;
+
+    for( i = 0; ( i < ulTasksAssertFailures ) && ( i < TEST_MAX_ASSERT_LINES ); i++ )
+    {
+        if( xGranularLocksSourceLineHolds( pcTasksAssertFile, lTasksAssertLines[ i ], "taskCHECK_DATA_GROUP_LOCK_ORDER();" ) == pdTRUE )
+        {
+            return pdTRUE;
+        }
+    }
+
+    return pdFALSE;
 }
 
 /*! called before each testcase */
@@ -143,6 +169,7 @@ void test_granular_locks_lock_order_check_queue_send_in_suspension( void )
     vTaskSuspendAll();
     ( void ) xQueueSend( xQueue, &ulValue, 0 );
     TEST_ASSERT_GREATER_THAN_UINT32( 0U, ulTasksAssertFailures );
+    TEST_ASSERT_TRUE( prvLockOrderCheckAsserted() );
     ( void ) xTaskResumeAll();
 }
 
@@ -159,6 +186,7 @@ void test_granular_locks_lock_order_check_event_group_set_bits_in_suspension( vo
     vTaskSuspendAll();
     ( void ) xEventGroupSetBits( xEventGroup, 0x1 );
     TEST_ASSERT_GREATER_THAN_UINT32( 0U, ulTasksAssertFailures );
+    TEST_ASSERT_TRUE( prvLockOrderCheckAsserted() );
     ( void ) xTaskResumeAll();
 }
 
@@ -180,6 +208,7 @@ void test_granular_locks_lock_order_check_second_data_group_in_suspension( void 
     vTaskSuspendAll();
     ( void ) xQueueSend( xQueue, &ulValue, 0 );
     TEST_ASSERT_GREATER_THAN_UINT32( 0U, ulTasksAssertFailures );
+    TEST_ASSERT_TRUE( prvLockOrderCheckAsserted() );
     ( void ) xTaskResumeAll();
     ( void ) taskDATA_GROUP_UNLOCK( &xLockA );
 }

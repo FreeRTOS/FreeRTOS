@@ -47,6 +47,13 @@
 void granularLocksSetUp( void );
 void granularLocksTearDown( void );
 
+/* Returns pdTRUE if line lLine of the source file pcFile, as a failed
+ * configASSERT() reports them, holds pcText. A macro that asserts reports the
+ * line where it is used. */
+BaseType_t xGranularLocksSourceLineHolds( const char * pcFile,
+                                          int lLine,
+                                          const char * pcText );
+
 /* Calls pxHook at the start of every portDISABLE_INTERRUPTS(), before the
  * interrupt state of the calling core is updated. A NULL hook removes it. The
  * setup function removes the hook before each test. */

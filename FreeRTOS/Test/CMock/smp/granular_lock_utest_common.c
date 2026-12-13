@@ -447,6 +447,9 @@ void granularLocksSetUp( void )
     vFakePortClearInterruptMask_Stub( vFakePortClearInterruptMask_callback );
 
     memset( xInterruptDisableStatus, 0, sizeof( BaseType_t ) * configNUMBER_OF_CORES );
+    /* A test that fails with a cross-core yield pending would leave it for the
+     * next test. */
+    memset( xCoreYields, 0, sizeof( xCoreYields ) );
     pxDisableInterruptsHook = NULL;
     pxGetSpinlockHook = NULL;
     pxEnableInterruptsHook = NULL;

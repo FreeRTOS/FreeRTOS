@@ -806,7 +806,7 @@ void test_granular_locks_block_ready_task_keeps_running( void )
 }
 
 /**
- * @brief A deferred suspension that becomes due while the task owns the
+ * @brief A deferred suspension that becomes due while the task holds the
  * scheduler suspension is carried out when the task resumes the scheduler.
  */
 void test_granular_locks_deferred_suspension_due_in_own_suspension( void )
@@ -836,7 +836,7 @@ void test_granular_locks_deferred_suspension_due_in_own_suspension( void )
 }
 
 /**
- * @brief A deferred deletion that becomes due while the task owns the
+ * @brief A deferred deletion that becomes due while the task holds the
  * scheduler suspension is carried out when the task resumes the scheduler.
  */
 void test_granular_locks_deferred_deletion_due_in_own_suspension( void )

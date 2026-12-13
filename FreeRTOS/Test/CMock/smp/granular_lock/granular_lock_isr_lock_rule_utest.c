@@ -104,7 +104,7 @@ static BaseType_t xInAssertHook = pdFALSE;
 static uint32_t ulRecursiveAsserts = 0U;
 
 /* The queue whose ISR lock the rule hook watches, the kernel task lock takes
- * while the taking core owns that ISR lock, and all kernel task lock takes. */
+ * while the taking core holds that ISR lock, and all kernel task lock takes. */
 static Queue_t * pxRuleQueue = NULL;
 static uint32_t ulRuleBreaks = 0U;
 static uint32_t ulTaskLockTakes = 0U;

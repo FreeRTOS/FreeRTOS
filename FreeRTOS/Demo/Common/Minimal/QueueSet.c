@@ -584,6 +584,10 @@
         QueueSetMemberHandle_t xActivatedQueue;
         uint32_t ulReceived;
 
+        #if ( configNUMBER_OF_CORES > 1 )
+            UBaseType_t uxSavedInterruptStatus;
+        #endif
+
         /* See if any of the queues in the set contain data. */
         xActivatedQueue = xQueueSelectFromSetFromISR( xQueueSet );
 
@@ -597,8 +601,18 @@
                 xQueueSetTasksStatus = pdFAIL;
             }
 
-            /* Ensure the value received was the value expected. */
+            /* Ensure the value received was the value expected.  The bookkeeping
+             * this performs is shared with the tasks and, unlike the queue set
+             * access above, is not covered by the queue's own locking. */
+            #if ( configNUMBER_OF_CORES > 1 )
+                uxSavedInterruptStatus = taskENTER_CRITICAL_FROM_ISR();
+            #endif
+
             prvCheckReceivedValue( ulReceived );
+
+            #if ( configNUMBER_OF_CORES > 1 )
+                taskEXIT_CRITICAL_FROM_ISR( uxSavedInterruptStatus );
+            #endif
         }
     }
 /*-----------------------------------------------------------*/

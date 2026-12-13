@@ -78,7 +78,7 @@ extern void vFakePortYieldStubCallback( int cmock_num_calls );
 
 /* ===========================  EXTERN VARIABLES  =========================== */
 
-extern volatile TCB_t * pxCurrentTCBs[ configNUMBER_OF_CORES ];
+extern TCB_t * volatile pxCurrentTCBs[ configNUMBER_OF_CORES ];
 extern portSPINLOCK_TYPE xTaskSpinlock;
 extern portSPINLOCK_TYPE xISRSpinlock;
 extern UBaseType_t uxDataGroupCriticalNesting[ configNUMBER_OF_CORES ];

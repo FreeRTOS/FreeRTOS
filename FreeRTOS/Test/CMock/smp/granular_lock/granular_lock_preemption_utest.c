@@ -59,7 +59,7 @@
 
 extern volatile BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
 extern List_t xTasksWaitingTermination;
-extern volatile TCB_t * pxCurrentTCBs[ configNUMBER_OF_CORES ];
+extern TCB_t * volatile pxCurrentTCBs[ configNUMBER_OF_CORES ];
 
 /* ===========================  STATIC VARIABLES  =========================== */
 

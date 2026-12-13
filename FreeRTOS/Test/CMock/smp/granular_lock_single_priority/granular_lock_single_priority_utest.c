@@ -71,7 +71,7 @@
 /* ===========================  EXTERN VARIABLES  =========================== */
 
 extern volatile BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
-extern volatile TCB_t * pxCurrentTCBs[ configNUMBER_OF_CORES ];
+extern TCB_t * volatile pxCurrentTCBs[ configNUMBER_OF_CORES ];
 extern uint32_t xPortCriticalNestingCount[ configNUMBER_OF_CORES ];
 
 extern void vFakePortYieldStubCallback( int cmock_num_calls );

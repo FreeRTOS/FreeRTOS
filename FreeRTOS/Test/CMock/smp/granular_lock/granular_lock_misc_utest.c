@@ -69,7 +69,7 @@ extern void vFakePortYieldStubCallback( int cmock_num_calls );
 /* ===========================  EXTERN VARIABLES  =========================== */
 
 extern volatile BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
-extern volatile TCB_t * pxCurrentTCBs[ configNUMBER_OF_CORES ];
+extern TCB_t * volatile pxCurrentTCBs[ configNUMBER_OF_CORES ];
 extern List_t xTasksWaitingTermination;
 extern List_t xPendingReadyList;
 extern List_t xSuspendedTaskList;

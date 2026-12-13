@@ -66,6 +66,12 @@ static uint32_t ulUserCriticalEntries = 0U;
 static uint32_t ulTaskSpinlockTakes = 0U;
 static uint32_t ulISRSpinlockTakes = 0U;
 
+/* While xCheckCounterReads is set, the run time counter reads and the reads
+ * done while the calling core did not hold both kernel locks. */
+static BaseType_t xCheckCounterReads = pdFALSE;
+static uint32_t ulCounterReads = 0U;
+static uint32_t ulCounterReadsWithoutKernelLocks = 0U;
+
 static unsigned long ulRunTimeCounter = 0UL;
 
 static portSPINLOCK_TYPE xUserTaskSpinlock = portINIT_SPINLOCK_STATIC;
@@ -75,6 +81,19 @@ static portSPINLOCK_TYPE xUserISRSpinlock = portINIT_SPINLOCK_STATIC;
 
 unsigned long ulGetRunTimeCounterValue( void )
 {
+    if( xCheckCounterReads == pdTRUE )
+    {
+        BaseType_t xCore = ( BaseType_t ) portGET_CORE_ID();
+
+        ulCounterReads++;
+
+        if( ( xTaskSpinlock.uxLockCount == 0U ) || ( xTaskSpinlock.xOwnerCore != xCore ) ||
+            ( xISRSpinlock.uxLockCount == 0U ) || ( xISRSpinlock.xOwnerCore != xCore ) )
+        {
+            ulCounterReadsWithoutKernelLocks++;
+        }
+    }
+
     ulRunTimeCounter += 10UL;
     return ulRunTimeCounter;
 }
@@ -132,6 +151,9 @@ void setUp( void )
     ulRunTimeCounter = 0UL;
     ulTaskSpinlockTakes = 0U;
     ulISRSpinlockTakes = 0U;
+    xCheckCounterReads = pdFALSE;
+    ulCounterReads = 0U;
+    ulCounterReadsWithoutKernelLocks = 0U;
 }
 
 /*! called after each testcase */
@@ -225,9 +247,9 @@ void test_granular_locks_run_time_stats_idle_counter_in_suspension( void )
 }
 
 /**
- * @brief ulTaskGetRunTimeCounter() of a running task takes the kernel locks,
- * which the context switch takes, and leaves the data group of the
- * application free.
+ * @brief ulTaskGetRunTimeCounter() of a running task reads the run time
+ * counter while the calling core holds both kernel locks, which the context
+ * switch takes, and leaves the data group of the application free.
  */
 void test_granular_locks_run_time_counter_takes_kernel_locks( void )
 {
@@ -235,11 +257,15 @@ void test_granular_locks_run_time_counter_takes_kernel_locks( void )
 
     vSetCurrentCore( xCore );
     vGranularLocksSetGetSpinlockHook( prvCountKernelLockTakes );
+    xCheckCounterReads = pdTRUE;
     ( void ) ulTaskGetRunTimeCounter( xTaskHandles[ 0 ] );
+    xCheckCounterReads = pdFALSE;
     vGranularLocksSetGetSpinlockHook( NULL );
 
     TEST_ASSERT_GREATER_OR_EQUAL_UINT32( 1U, ulTaskSpinlockTakes );
     TEST_ASSERT_GREATER_OR_EQUAL_UINT32( 1U, ulISRSpinlockTakes );
+    TEST_ASSERT_EQUAL_UINT32( 1U, ulCounterReads );
+    TEST_ASSERT_EQUAL_UINT32( 0U, ulCounterReadsWithoutKernelLocks );
     TEST_ASSERT_EQUAL_UINT32( 0U, ulTasksAssertFailures );
     TEST_ASSERT_EQUAL_UINT32( 0U, ulUserCriticalEntries );
     TEST_ASSERT_EQUAL_UINT32( 0U, xTaskSpinlock.uxLockCount );

@@ -465,23 +465,52 @@ void granularLocksSetUp( void )
     #endif
 }
 
+/* Copies pcIn to pcOut without spaces and tabs, at most xSize - 1 characters. */
+static void prvCopyWithoutBlanks( char * pcOut,
+                                  size_t xSize,
+                                  const char * pcIn )
+{
+    size_t x = 0;
+
+    while( ( *pcIn != '\0' ) && ( x < ( xSize - 1U ) ) )
+    {
+        if( ( *pcIn != ' ' ) && ( *pcIn != '\t' ) )
+        {
+            pcOut[ x ] = *pcIn;
+            x++;
+        }
+
+        pcIn++;
+    }
+
+    pcOut[ x ] = '\0';
+}
+
 BaseType_t xGranularLocksSourceLineHolds( const char * pcFile,
                                           int lLine,
                                           const char * pcText )
 {
     char cChunk[ 512 ];
+    char cChunkText[ 512 ];
+    char cText[ 256 ];
     FILE * pxFile = fopen( pcFile, "r" );
     int lCurrent = 1;
     BaseType_t xHolds = pdFALSE;
 
-    TEST_ASSERT_NOT_NULL( pxFile );
+    TEST_ASSERT_NOT_NULL_MESSAGE( pxFile, pcFile );
+    prvCopyWithoutBlanks( cText, sizeof( cText ), pcText );
 
     while( ( lCurrent <= lLine ) && ( xHolds == pdFALSE ) &&
            ( fgets( cChunk, sizeof( cChunk ), pxFile ) != NULL ) )
     {
-        if( ( lCurrent == lLine ) && ( strstr( cChunk, pcText ) != NULL ) )
+        if( lCurrent == lLine )
         {
-            xHolds = pdTRUE;
+            prvCopyWithoutBlanks( cChunkText, sizeof( cChunkText ), cChunk );
+
+            if( strstr( cChunkText, cText ) != NULL )
+            {
+                xHolds = pdTRUE;
+            }
         }
 
         if( strchr( cChunk, '\n' ) != NULL )

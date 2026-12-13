@@ -48,8 +48,8 @@ void granularLocksSetUp( void );
 void granularLocksTearDown( void );
 
 /* Returns pdTRUE if line lLine of the source file pcFile, as a failed
- * configASSERT() reports them, holds pcText. A macro that asserts reports the
- * line where it is used. */
+ * configASSERT() reports them, holds pcText, ignoring spaces and tabs. A macro
+ * that asserts reports the line where it is used. */
 BaseType_t xGranularLocksSourceLineHolds( const char * pcFile,
                                           int lLine,
                                           const char * pcText );

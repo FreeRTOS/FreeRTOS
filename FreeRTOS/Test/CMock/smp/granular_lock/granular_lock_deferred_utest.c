@@ -1074,5 +1074,6 @@ void test_granular_locks_block_mark_cleared_when_woken_during_serve( void )
 
     ( void ) taskDATA_GROUP_UNLOCK( &xLock );
     TEST_ASSERT_EQUAL_UINT32( 0U, xLock.uxLockCount );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
     TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
 }

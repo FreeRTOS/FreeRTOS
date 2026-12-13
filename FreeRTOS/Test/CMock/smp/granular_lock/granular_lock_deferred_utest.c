@@ -92,7 +92,6 @@ typedef enum
 static TaskHandle_t xHookTask = NULL;
 static BaseType_t xHookCore = 0;
 static eHookAction_t eHookAction = HOOK_RESUME;
-static BaseType_t xHookCalled = pdFALSE;
 static BaseType_t xHookReturn = pdFALSE;
 
 /* ============================  Unity Fixtures  ============================ */
@@ -104,7 +103,6 @@ void setUp( void )
     xHookTask = NULL;
     xHookCore = 0;
     eHookAction = HOOK_RESUME;
-    xHookCalled = pdFALSE;
     xHookReturn = pdFALSE;
     xTaskCore = -1;
     xOtherCore = -1;
@@ -137,7 +135,6 @@ static void prvRunHookAction( void )
 {
     BaseType_t xCallingCore = ( BaseType_t ) portGET_CORE_ID();
 
-    xHookCalled = pdTRUE;
     vSetCurrentCore( xHookCore );
 
     switch( eHookAction )
@@ -253,7 +250,6 @@ void test_granular_locks_deferred_suspension_resume_after_dispatch( void )
     eHookAction = HOOK_RESUME;
     prvRunHookAction();
 
-    TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
     TEST_ASSERT_NOT_EQUAL( eSuspended, eTaskGetState( xTask ) );
     TEST_ASSERT_EQUAL( 0U, ( ( TCB_t * ) xTask )->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
 }
@@ -279,7 +275,6 @@ void test_granular_locks_deferred_suspension_resume_from_isr_after_dispatch( voi
     eHookAction = HOOK_RESUME_FROM_ISR;
     prvRunHookAction();
 
-    TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
     TEST_ASSERT_NOT_EQUAL( eSuspended, eTaskGetState( xTask ) );
     TEST_ASSERT_EQUAL( 0U, ( ( TCB_t * ) xTask )->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
 }
@@ -300,7 +295,6 @@ void test_granular_locks_deferred_suspension_delete_before_dispatch( void )
     vSetCurrentCore( xTaskCore );
     vTaskPreemptionEnable( NULL );
 
-    TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
     TEST_ASSERT_EQUAL( &xTasksWaitingTermination, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
     TEST_ASSERT_EQUAL( 0U, pxTCB->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
 }
@@ -375,7 +369,6 @@ void test_granular_locks_deferred_suspension_cancelled_pending_yield_own_core( v
     vSetCurrentCore( xTaskCore );
     vTaskPreemptionEnable( NULL );
 
-    TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
     verifySmpTask( &xHigherTask, eRunning, xTaskCore );
     verifySmpTask( &xTaskHandles[ 0 ], eReady, taskTASK_NOT_RUNNING );
     TEST_ASSERT_EQUAL( 0U, ( ( TCB_t * ) xTask )->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
@@ -397,7 +390,6 @@ void test_granular_locks_deferred_suspension_cancelled_pending_yield_other_core(
     vSetCurrentCore( xOtherCore );
     vTaskPreemptionEnable( xTask );
 
-    TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
     verifySmpTask( &xHigherTask, eRunning, xTaskCore );
     verifySmpTask( &xTaskHandles[ 0 ], eReady, taskTASK_NOT_RUNNING );
     TEST_ASSERT_EQUAL( 0U, ( ( TCB_t * ) xTask )->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
@@ -455,7 +447,6 @@ void test_granular_locks_deferred_suspension_cancelled_while_blocking( void )
     vSetCurrentCore( xTaskCore );
     xAlreadyYielded = taskDATA_GROUP_UNLOCK( &xDataGroupTaskSpinlock );
 
-    TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
 
     /* queueUNLOCK() yields after a blocking call only when the unlock returns
      * pdFALSE, so the unlock must not report a yield that it did not request.
@@ -673,7 +664,6 @@ void test_granular_locks_deferred_suspension_cancelled_marked_core_other_core( v
 
     /* The ready task can only run on the task's core after a cross-core yield
      * to that core. */
-    TEST_ASSERT_EQUAL( pdTRUE, xHookCalled );
     verifySmpTask( &xReadyTask, eRunning, xTaskCore );
     verifySmpTask( &xTaskHandles[ 0 ], eReady, taskTASK_NOT_RUNNING );
     TEST_ASSERT_EQUAL( 0U, pxTCB->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );

@@ -51,7 +51,7 @@
 
 
 /* ===========================  GLOBAL VARIABLES  =========================== */
-extern volatile TCB_t * pxCurrentTCBs[ configNUMBER_OF_CORES ];
+extern TCB_t * volatile pxCurrentTCBs[ configNUMBER_OF_CORES ];
 extern List_t pxReadyTasksLists[ configMAX_PRIORITIES ];
 extern portSPINLOCK_TYPE xTaskSpinlock;
 extern portSPINLOCK_TYPE xISRSpinlock;

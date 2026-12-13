@@ -21,7 +21,6 @@
   :includes:        # This will add these includes to each mock.
     - <stdbool.h>
     - "FreeRTOS.h"
-  :treat_externs: :exclude  # Now the extern-ed functions will be mocked.
   :weak: __attribute__((weak))
   :verbosity: 3
   :attributes:
@@ -31,4 +30,3 @@
     - portDONT_DISCARD
   :includes_c_post_header:
     - "undef_timer_macros.h"
-  :treat_externs: :include

@@ -63,6 +63,9 @@ static uint32_t ulTasksAssertFailures = 0U;
 
 static uint32_t ulUserCriticalEntries = 0U;
 
+static uint32_t ulTaskSpinlockTakes = 0U;
+static uint32_t ulISRSpinlockTakes = 0U;
+
 static unsigned long ulRunTimeCounter = 0UL;
 
 static portSPINLOCK_TYPE xUserTaskSpinlock = portINIT_SPINLOCK_STATIC;
@@ -101,6 +104,21 @@ static void prvCountTasksAssertFailures( bool x,
     }
 }
 
+static void prvCountKernelLockTakes( BaseType_t xCoreID,
+                                     portSPINLOCK_TYPE * pxSpinlock )
+{
+    ( void ) xCoreID;
+
+    if( pxSpinlock == &xTaskSpinlock )
+    {
+        ulTaskSpinlockTakes++;
+    }
+    else if( pxSpinlock == &xISRSpinlock )
+    {
+        ulISRSpinlockTakes++;
+    }
+}
+
 /* ============================  Unity Fixtures  ============================ */
 
 /*! called before each testcase */
@@ -112,6 +130,8 @@ void setUp( void )
     ulTasksAssertFailures = 0U;
     ulUserCriticalEntries = 0U;
     ulRunTimeCounter = 0UL;
+    ulTaskSpinlockTakes = 0U;
+    ulISRSpinlockTakes = 0U;
 }
 
 /*! called after each testcase */
@@ -214,8 +234,12 @@ void test_granular_locks_run_time_counter_takes_kernel_locks( void )
     BaseType_t xCore = prvStart();
 
     vSetCurrentCore( xCore );
+    vGranularLocksSetGetSpinlockHook( prvCountKernelLockTakes );
     ( void ) ulTaskGetRunTimeCounter( xTaskHandles[ 0 ] );
+    vGranularLocksSetGetSpinlockHook( NULL );
 
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32( 1U, ulTaskSpinlockTakes );
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32( 1U, ulISRSpinlockTakes );
     TEST_ASSERT_EQUAL_UINT32( 0U, ulTasksAssertFailures );
     TEST_ASSERT_EQUAL_UINT32( 0U, ulUserCriticalEntries );
     TEST_ASSERT_EQUAL_UINT32( 0U, xTaskSpinlock.uxLockCount );

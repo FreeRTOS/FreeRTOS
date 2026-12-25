@@ -115,6 +115,18 @@ class BaseRelease:
         else:
             return 'https://github.com/%s.git' % repo_name
 
+    def downloadTag(self, path):
+        '''
+        Download the files of the release tag, with submodules, to path.
+        A branch can have the same name as the tag, and "git clone -b" takes the branch then.
+        So fetch the tag by its full name.
+        '''
+        repo = Repo.init(path)
+        origin = repo.create_remote('origin', self.getRemoteEndpoint(self.repo_name))
+        origin.fetch('refs/tags/%s' % self.tag, progress=printDot, depth=1)
+        repo.git.checkout('FETCH_HEAD')
+        repo.git.submodule('update', '--init', '--recursive')
+
     def printReleases(self):
         releases = self.repo.get_releases()
         for r in releases:
@@ -270,11 +282,7 @@ class KernelRelease(BaseRelease):
 
         # Download a fresh copy for packaging.
         info('Downloading fresh copy of %s for packing...' % zip_name, end='')
-        packaged_repo = Repo.clone_from(self.getRemoteEndpoint(self.repo_name),
-                                        rel_repo_path,
-                                        multi_options=['--depth=1', '-b%s' % self.tag, '--recurse-submodules'],
-                                        progress=printDot,
-                                        branch=self.branch)
+        self.downloadTag(rel_repo_path)
         print()
 
         # Prune then zip package.
@@ -413,11 +421,7 @@ class FreertosRelease(BaseRelease):
 
         # Download a fresh copy for packaging
         info('Downloading fresh copy of %s for packing...' % zip_name, end='')
-        packaged_repo = Repo.clone_from(self.getRemoteEndpoint(self.repo_name),
-                                        rel_repo_path,
-                                        multi_options=['--depth=1', '-b%s' % self.tag, '--recurse-submodules'],
-                                        progress=printDot,
-                                        branch=self.branch)
+        self.downloadTag(rel_repo_path)
         print()
 
         # Prune then zip package

@@ -5,7 +5,7 @@ license: "MIT"
 
 dependencies:
   - name: "FreeRTOS-Kernel"
-    version: "bf6aa3b"
+    version: "40d3c70"
     repository:
       type: "git"
       url: "https://github.com/sudeep-mohanty/FreeRTOS-Kernel.git"

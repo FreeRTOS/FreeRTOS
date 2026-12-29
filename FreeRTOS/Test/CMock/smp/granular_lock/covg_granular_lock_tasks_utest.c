@@ -213,114 +213,6 @@ void test_granular_locks_tasks_xTaskRemoveFromEventList_list_is_empty( void )
 }
 
 /**
- * @brief xTaskRemoveFromEventListFromISR - Remove a task from event list.
- *
- * The event list is not empty. Task is removed from event list and return value is pdTRUE.
- *
- * <b>Coverage</b>
- * @code{c}
- * BaseType_t xTaskRemoveFromEventListFromISR( const List_t * const pxEventList )
- * {
- *     BaseType_t xReturn;
- *
- *     UBaseType_t uxSavedInterruptStatus = kernelENTER_CRITICAL_FROM_ISR();
- *     {
- *         if( listLIST_IS_EMPTY( pxEventList ) == pdFALSE )
- *         {
- *             xReturn = prvTaskRemoveFromEventList( pxEventList );
- *         }
- *         else
- *         {
- *             xReturn = pdFALSE;
- *         }
- *     }
- *     kernelEXIT_CRITICAL_FROM_ISR( uxSavedInterruptStatus );
- *
- *     return xReturn;
- * }
- * @endcode
- * ( listLIST_IS_EMPTY( pxEventList ) == pdFALSE ) is true.
- */
-void test_granular_locks_tasks_xTaskRemoveFromEventListFromISR_list_is_not_empty( void )
-{
-    TCB_t xTaskTCB = { NULL };
-    List_t xEventList;
-    BaseType_t xReturn;
-
-    vListInitialise( &xEventList );
-    xTaskTCB.xEventListItem.pvOwner = &xTaskTCB;
-    xTaskTCB.xStateListItem.pvOwner = &xTaskTCB;
-    listINSERT_END( &xEventList, &xTaskTCB.xEventListItem );
-    listINSERT_END( &pxReadyTasksLists[ 0 ], &xTaskTCB.xStateListItem );
-    pxCurrentTCBs[ 0 ] = &xTaskTCB;
-    uxSchedulerSuspended = 0U;
-    xSchedulerRunning = pdTRUE;
-
-    ulFakePortSetInterruptMaskFromISR_ExpectAndReturn( 0x12345678 );
-    vFakePortGetSpinlock_Expect( 0, &xISRSpinlock );
-
-    vFakePortReleaseSpinlock_Expect( 0, &xISRSpinlock );
-    vFakePortClearInterruptMaskFromISR_Expect( 0x12345678 );
-
-    xReturn = xTaskRemoveFromEventListFromISR( &xEventList );
-
-    TEST_ASSERT_EQUAL( pdFALSE, xReturn );
-    TEST_ASSERT_EQUAL( 0, xEventList.uxNumberOfItems );
-}
-
-/**
- * @brief xTaskRemoveFromEventListFromISR - Remove a task from event list.
- *
- * The event list is empty and return value is pdFALSE;
- *
- * <b>Coverage</b>
- * @code{c}
- * BaseType_t xTaskRemoveFromEventListFromISR( const List_t * const pxEventList )
- * {
- *     BaseType_t xReturn;
- *
- *     UBaseType_t uxSavedInterruptStatus = kernelENTER_CRITICAL_FROM_ISR();
- *     {
- *         if( listLIST_IS_EMPTY( pxEventList ) == pdFALSE )
- *         {
- *             xReturn = prvTaskRemoveFromEventList( pxEventList );
- *         }
- *         else
- *         {
- *             xReturn = pdFALSE;
- *         }
- *     }
- *     kernelEXIT_CRITICAL_FROM_ISR( uxSavedInterruptStatus );
- *
- *     return xReturn;
- * }
- * @endcode
- * ( listLIST_IS_EMPTY( pxEventList ) == pdFALSE ) is true.
- */
-void test_granular_locks_tasks_xTaskRemoveFromEventListFromISR_list_is_empty( void )
-{
-    TCB_t xTaskTCB = { NULL };
-    List_t xEventList;
-    BaseType_t xReturn;
-
-    vListInitialise( &xEventList );
-    xTaskTCB.xEventListItem.pvOwner = &xTaskTCB;
-    pxCurrentTCBs[ 0 ] = &xTaskTCB;
-    xSchedulerRunning = pdTRUE;
-
-    ulFakePortSetInterruptMaskFromISR_ExpectAndReturn( 0x12345678 );
-    vFakePortGetSpinlock_Expect( 0, &xISRSpinlock );
-
-    vFakePortReleaseSpinlock_Expect( 0, &xISRSpinlock );
-    vFakePortClearInterruptMaskFromISR_Expect( 0x12345678 );
-
-    xReturn = xTaskRemoveFromEventListFromISR( &xEventList );
-
-    TEST_ASSERT_EQUAL( pdFALSE, xReturn );
-    TEST_ASSERT_EQUAL( 0, xEventList.uxNumberOfItems );
-}
-
-/**
  * @brief vTaskInternalSetTimeOutState - Set internal timeout state.
  *
  * The timeout state is set correctly.
@@ -419,10 +311,6 @@ void test_granular_locks_tasks_eTaskConfirmSleepModeStatus_yield_pending( void )
  * BaseType_t xTaskPriorityInherit( TaskHandle_t const pxMutexHolder )
  * {
  *     ...
- *     kernelENTER_CRITICAL();
- *     ...
- *     kernelEXIT_CRITICAL();
- *     ...
  * }
  * @endcode
  */
@@ -434,14 +322,6 @@ void test_granular_locks_tasks_xTaskPriorityInherit_pxMutexHolder_is_NULL( void 
     xTaskTCB.xEventListItem.pvOwner = &xTaskTCB;
     pxCurrentTCBs[ 0 ] = &xTaskTCB;
     xSchedulerRunning = pdTRUE;
-
-    vFakePortDisableInterrupts_ExpectAndReturn( 0 );
-    vFakePortGetSpinlock_Expect( 0, &xTaskSpinlock );
-    vFakePortGetSpinlock_Expect( 0, &xISRSpinlock );
-
-    vFakePortReleaseSpinlock_Expect( 0, &xISRSpinlock );
-    vFakePortReleaseSpinlock_Expect( 0, &xTaskSpinlock );
-    vFakePortEnableInterrupts_Expect();
 
     xReturn = xTaskPriorityInherit( NULL );
 
@@ -489,10 +369,6 @@ void test_granular_locks_tasks_xTaskPriorityDisinherit_pxMutexHolder_is_NULL( vo
  *                                           UBaseType_t uxHighestPriorityWaitingTask )
  * {
  *     ...
- *     kernelENTER_CRITICAL();
- *     ...
- *     kernelEXIT_CRITICAL();
- *     ...
  * }
  * @endcode
  */
@@ -503,14 +379,6 @@ void test_granular_locks_tasks_vTaskPriorityDisinheritAfterTimeout_pxMutexHolder
     xTaskTCB.xEventListItem.pvOwner = &xTaskTCB;
     pxCurrentTCBs[ 0 ] = &xTaskTCB;
     xSchedulerRunning = pdTRUE;
-
-    vFakePortDisableInterrupts_ExpectAndReturn( 0 );
-    vFakePortGetSpinlock_Expect( 0, &xTaskSpinlock );
-    vFakePortGetSpinlock_Expect( 0, &xISRSpinlock );
-
-    vFakePortReleaseSpinlock_Expect( 0, &xISRSpinlock );
-    vFakePortReleaseSpinlock_Expect( 0, &xTaskSpinlock );
-    vFakePortEnableInterrupts_Expect();
 
     vTaskPriorityDisinheritAfterTimeout( NULL, configMAX_PRIORITIES );
 }

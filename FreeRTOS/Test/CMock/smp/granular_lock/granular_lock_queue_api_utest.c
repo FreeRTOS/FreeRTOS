@@ -185,13 +185,15 @@ static void prvWaitOnList( BaseType_t xCore,
     portYIELD_WITHIN_API();
 }
 
-/* At the first interrupt disable while xHookQueue is locked, sends an item to
- * it from an interrupt on xHookCore. */
+/* At the first interrupt disable while xHookQueue is locked and the running
+ * task of the core waits on it, sends an item to it from an interrupt on
+ * xHookCore. */
 static void prvSendFromISRWhileLockedHook( void )
 {
     Queue_t * pxQueue = ( Queue_t * ) xHookQueue;
 
-    if( ( xHookCalled == pdFALSE ) && ( pxQueue->cTxLock == TEST_QUEUE_LOCKED_UNMODIFIED ) )
+    if( ( xHookCalled == pdFALSE ) && ( pxQueue->cTxLock == TEST_QUEUE_LOCKED_UNMODIFIED ) &&
+        ( listLIST_ITEM_CONTAINER( &( pxCurrentTCBs[ portGET_CORE_ID() ]->xEventListItem ) ) == &( pxQueue->xTasksWaitingToReceive ) ) )
     {
         BaseType_t xCallingCore = ( BaseType_t ) portGET_CORE_ID();
         uint32_t ulValue = 1U;

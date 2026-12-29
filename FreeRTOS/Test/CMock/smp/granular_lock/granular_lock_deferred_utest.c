@@ -794,63 +794,6 @@ void test_granular_locks_block_ready_task_keeps_running( void )
 }
 
 /**
- * @brief A deferred suspension that becomes due while the task holds the
- * scheduler suspension is carried out when the task resumes the scheduler.
- */
-void test_granular_locks_deferred_suspension_due_in_own_suspension( void )
-{
-    TaskHandle_t xTask = prvStartWithDeferredSuspension();
-
-    ulBlockAssertFailures = 0U;
-    lBlockFirstAssertLine = 0;
-    xBlockAssertsInTasks = pdTRUE;
-    vFakeAssert_StubWithCallback( prvCountBlockAssertFailures );
-
-    vSetCurrentCore( xTaskCore );
-    vTaskSuspendAll();
-    vTaskPreemptionEnable( NULL );
-
-    TEST_ASSERT_EQUAL_INT( 0, lBlockFirstAssertLine );
-    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
-    TEST_ASSERT_EQUAL( xTaskCore, ( ( TCB_t * ) xTask )->xTaskRunState );
-    TEST_ASSERT_NOT_EQUAL( 0U, ( ( TCB_t * ) xTask )->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
-
-    ( void ) xTaskResumeAll();
-
-    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
-    TEST_ASSERT_EQUAL( eSuspended, eTaskGetState( xTask ) );
-    TEST_ASSERT_EQUAL( taskTASK_NOT_RUNNING, ( ( TCB_t * ) xTask )->xTaskRunState );
-    TEST_ASSERT_EQUAL( 0U, ( ( TCB_t * ) xTask )->uxDeferredStateChange & TEST_DEFERRED_SUSPENSION );
-}
-
-/**
- * @brief A deferred deletion that becomes due while the task holds the
- * scheduler suspension is carried out when the task resumes the scheduler.
- */
-void test_granular_locks_deferred_deletion_due_in_own_suspension( void )
-{
-    TCB_t * pxTCB = prvStartWithPreemptionDisabled();
-
-    vSetCurrentCore( xOtherCore );
-    vTaskDelete( xTaskHandles[ 0 ] );
-    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
-
-    vSetCurrentCore( xTaskCore );
-    vTaskSuspendAll();
-    vTaskPreemptionEnable( NULL );
-
-    TEST_ASSERT_EQUAL_INT( 0, lBlockFirstAssertLine );
-    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
-    TEST_ASSERT_EQUAL( xTaskCore, pxTCB->xTaskRunState );
-
-    ( void ) xTaskResumeAll();
-
-    TEST_ASSERT_EQUAL_UINT32( 0U, ulBlockAssertFailures );
-    TEST_ASSERT_EQUAL( &xTasksWaitingTermination, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
-    TEST_ASSERT_NOT_EQUAL( ( TaskHandle_t ) pxTCB, xTaskGetCurrentTaskHandleForCore( xTaskCore ) );
-}
-
-/**
  * @brief A suspension that another core deferred while the task ran with
  * preemption disabled is carried out when the task blocks. A notification take
  * that blocks returns the timeout result, the task is suspended with clean

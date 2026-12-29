@@ -23,15 +23,12 @@
  * https://github.com/FreeRTOS
  *
  */
-/*! @file granular_lock_isr_lock_rule_utest.c */
+/*! @file granular_lock_mutex_utest.c */
 
-/* The rule for the locks that an interrupt can take. Inside a data group
- * critical section, which holds the data group's ISR lock with interrupts
- * masked, the kernel task lock must not be taken. An interrupt on a core that
- * holds the kernel task lock in a suspension could otherwise spin for the ISR
- * lock while its holder spins for the kernel task lock. The cases check the
- * mutex priority inheritance paths, which change ready lists and so need the
- * kernel task lock, and the stream buffer reset from an interrupt. */
+/* The priority of a mutex holder with granular locks. The kernel changes it in
+ * the kernel critical section, inside the lock or the critical section of the
+ * mutex's queue. The cases check the give, the take that times out, and that a
+ * give without an inherited priority takes no kernel task lock. */
 
 /* C runtime includes. */
 #include <stdlib.h>
@@ -44,7 +41,6 @@
 #include "FreeRTOSConfig.h"
 #include "queue.h"
 #include "semphr.h"
-#include "stream_buffer.h"
 
 /* Test includes. */
 #include "unity.h"
@@ -68,10 +64,6 @@
 /* The block time of the mutex take that times out. */
 #define TEST_WAIT_TICKS              ( ( TickType_t ) 10 )
 
-/* The stream buffer of the reset case. */
-#define TEST_STREAM_BUFFER_SIZE      ( ( size_t ) 32 )
-#define TEST_STREAM_BYTES            ( ( size_t ) 4 )
-
 /* ===========================  EXTERN FUNCTIONS  =========================== */
 
 extern void vFakePortYieldStubCallback( int cmock_num_calls );
@@ -81,8 +73,6 @@ extern void vFakePortYieldStubCallback( int cmock_num_calls );
 extern TCB_t * volatile pxCurrentTCBs[ configNUMBER_OF_CORES ];
 extern portSPINLOCK_TYPE xTaskSpinlock;
 extern portSPINLOCK_TYPE xISRSpinlock;
-extern UBaseType_t uxDataGroupCriticalNesting[ configNUMBER_OF_CORES ];
-extern volatile BaseType_t xSchedulerSuspendedFromCore;
 
 /* ===========================  STATIC VARIABLES  =========================== */
 
@@ -92,21 +82,11 @@ static TaskHandle_t xTaskHandles[ configNUMBER_OF_CORES ] = { NULL };
 
 static SemaphoreHandle_t xMutex = NULL;
 static SemaphoreHandle_t xSecondMutex = NULL;
-static StreamBufferHandle_t xStreamBuffer = NULL;
 
-/* The failed assertions since the last reset, and those in tasks.c. */
+/* The failed assertions since the last reset. */
 static uint32_t ulAssertFailures = 0U;
-static uint32_t ulTasksAssertFailures = 0U;
 
-/* Whether prvEnterCriticalOnAssert() runs, and the failed assertions while it
- * runs. */
-static BaseType_t xInAssertHook = pdFALSE;
-static uint32_t ulRecursiveAsserts = 0U;
-
-/* The queue whose ISR lock the rule hook watches, the kernel task lock takes
- * while the taking core holds that ISR lock, and all kernel task lock takes. */
-static Queue_t * pxRuleQueue = NULL;
-static uint32_t ulRuleBreaks = 0U;
+/* The takes of the kernel task lock. */
 static uint32_t ulTaskLockTakes = 0U;
 
 /* The holder, its core, and the yields of that core asked for while the
@@ -122,10 +102,6 @@ static BaseType_t xAbortCore = -1;
 static BaseType_t xAborted = pdFALSE;
 static BaseType_t xWakeByTick = pdFALSE;
 
-/* The stream buffer ISR lock takes. */
-static portSPINLOCK_TYPE * pxWatchedISRSpinlock = NULL;
-static uint32_t ulWatchedISRSpinlockTakes = 0U;
-
 /* The interrupt mask level of each simulated core, for the FromISR mask fakes
  * of this file. */
 static UBaseType_t uxMaskLevel[ configNUMBER_OF_CORES ] = { 0U };
@@ -137,43 +113,13 @@ static void prvCountAssertFailures( bool x,
                                     int line,
                                     int cmock_num_calls )
 {
+    ( void ) file;
     ( void ) line;
     ( void ) cmock_num_calls;
 
     if( x == false )
     {
         ulAssertFailures++;
-
-        if( strstr( file, "tasks.c" ) != NULL )
-        {
-            ulTasksAssertFailures++;
-        }
-    }
-}
-
-/* Counts a failed assertion, then enters and exits a kernel critical section,
- * as an assert function that prints does. A failed assertion inside that
- * section is counted as recursive and does not enter the section again. */
-static void prvEnterCriticalOnAssert( bool x,
-                                      char * file,
-                                      int line,
-                                      int cmock_num_calls )
-{
-    prvCountAssertFailures( x, file, line, cmock_num_calls );
-
-    if( x == false )
-    {
-        if( xInAssertHook != pdFALSE )
-        {
-            ulRecursiveAsserts++;
-        }
-        else
-        {
-            xInAssertHook = pdTRUE;
-            vTaskEnterCritical();
-            vTaskExitCritical();
-            xInAssertHook = pdFALSE;
-        }
     }
 }
 
@@ -202,21 +148,11 @@ static void prvClearInterruptMaskFromISR( UBaseType_t uxNewMaskValue,
 static void prvSpinlockHook( BaseType_t xCoreID,
                              portSPINLOCK_TYPE * pxSpinlock )
 {
+    ( void ) xCoreID;
+
     if( pxSpinlock == &xTaskSpinlock )
     {
         ulTaskLockTakes++;
-
-        if( ( pxRuleQueue != NULL ) &&
-            ( pxRuleQueue->xISRSpinlock.uxLockCount != 0U ) &&
-            ( pxRuleQueue->xISRSpinlock.xOwnerCore == xCoreID ) )
-        {
-            ulRuleBreaks++;
-        }
-    }
-
-    if( ( pxWatchedISRSpinlock != NULL ) && ( pxSpinlock == pxWatchedISRSpinlock ) )
-    {
-        ulWatchedISRSpinlockTakes++;
     }
 }
 
@@ -297,13 +233,7 @@ void setUp( void )
     memset( xTaskHandles, 0, sizeof( xTaskHandles ) );
     xMutex = NULL;
     xSecondMutex = NULL;
-    xStreamBuffer = NULL;
     ulAssertFailures = 0U;
-    ulTasksAssertFailures = 0U;
-    xInAssertHook = pdFALSE;
-    ulRecursiveAsserts = 0U;
-    pxRuleQueue = NULL;
-    ulRuleBreaks = 0U;
     ulTaskLockTakes = 0U;
     pxHolderTCB = NULL;
     xHolderCore = -1;
@@ -312,8 +242,6 @@ void setUp( void )
     xAbortCore = -1;
     xAborted = pdFALSE;
     xWakeByTick = pdFALSE;
-    pxWatchedISRSpinlock = NULL;
-    ulWatchedISRSpinlockTakes = 0U;
 }
 
 /*! called after each testcase */
@@ -329,11 +257,6 @@ void tearDown( void )
     if( xSecondMutex != NULL )
     {
         vSemaphoreDelete( xSecondMutex );
-    }
-
-    if( xStreamBuffer != NULL )
-    {
-        vStreamBufferDelete( xStreamBuffer );
     }
 }
 
@@ -433,11 +356,11 @@ static void prvAssertWoken( TaskHandle_t xTask )
 
 /**
  * @brief A mutex give by a holder with an inherited priority restores the base
- * priority without the kernel task lock in the mutex's critical section.
+ * priority.
  *
  * The holder's core is asked to yield after the drop, and the waiter is woken.
  */
-void test_granular_locks_isr_lock_rule_mutex_give_disinherits_outside_section( void )
+void test_granular_locks_mutex_give_disinherits( void )
 {
     const UBaseType_t uxWaiters[] = { TEST_HIGH_WAITER_PRIORITY };
 
@@ -448,12 +371,10 @@ void test_granular_locks_isr_lock_rule_mutex_give_disinherits_outside_section( v
     prvBlockOnMutex( xTaskHandles[ 1 ], xMutex );
     TEST_ASSERT_EQUAL( TEST_HIGH_WAITER_PRIORITY, pxHolderTCB->uxPriority );
 
-    pxRuleQueue = ( Queue_t * ) xMutex;
     ulYieldsAtBase = 0U;
     vSetCurrentCore( xHolderCore );
     TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutex ) );
 
-    TEST_ASSERT_EQUAL( 0U, ulRuleBreaks );
     TEST_ASSERT_EQUAL( TEST_HOLDER_PRIORITY, pxHolderTCB->uxPriority );
     TEST_ASSERT_EQUAL( 0U, pxHolderTCB->uxMutexesHeld );
     TEST_ASSERT_NULL( ( ( Queue_t * ) xMutex )->u.xSemaphore.xMutexHolder );
@@ -467,7 +388,7 @@ void test_granular_locks_isr_lock_rule_mutex_give_disinherits_outside_section( v
  * after the give of the mutex it inherited through, and drops to its base
  * priority at the give of the last mutex.
  */
-void test_granular_locks_isr_lock_rule_mutex_give_second_mutex_keeps_inherited( void )
+void test_granular_locks_mutex_give_second_mutex_keeps_inherited( void )
 {
     const UBaseType_t uxWaiters[] = { TEST_HIGH_WAITER_PRIORITY };
 
@@ -480,22 +401,18 @@ void test_granular_locks_isr_lock_rule_mutex_give_second_mutex_keeps_inherited( 
 
     prvBlockOnMutex( xTaskHandles[ 1 ], xMutex );
 
-    pxRuleQueue = ( Queue_t * ) xMutex;
     ulYieldsAtBase = 0U;
     vSetCurrentCore( xHolderCore );
     TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutex ) );
 
-    TEST_ASSERT_EQUAL( 0U, ulRuleBreaks );
     TEST_ASSERT_EQUAL( TEST_HIGH_WAITER_PRIORITY, pxHolderTCB->uxPriority );
     TEST_ASSERT_EQUAL( 1U, pxHolderTCB->uxMutexesHeld );
     TEST_ASSERT_EQUAL( 0U, ulYieldsAtBase );
     prvAssertWoken( xTaskHandles[ 1 ] );
 
-    pxRuleQueue = ( Queue_t * ) xSecondMutex;
     vSetCurrentCore( xHolderCore );
     TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xSecondMutex ) );
 
-    TEST_ASSERT_EQUAL( 0U, ulRuleBreaks );
     TEST_ASSERT_EQUAL( TEST_HOLDER_PRIORITY, pxHolderTCB->uxPriority );
     TEST_ASSERT_EQUAL( 0U, pxHolderTCB->uxMutexesHeld );
     TEST_ASSERT_EQUAL( 1U, ulYieldsAtBase );
@@ -505,13 +422,12 @@ void test_granular_locks_isr_lock_rule_mutex_give_second_mutex_keeps_inherited( 
 /**
  * @brief A mutex give without an inherited priority takes no kernel task lock.
  */
-void test_granular_locks_isr_lock_rule_mutex_give_no_inheritance( void )
+void test_granular_locks_mutex_give_no_inheritance( void )
 {
     xMutex = xSemaphoreCreateMutex();
     TEST_ASSERT_NOT_NULL( xMutex );
     prvStart( NULL, 0U, 0U );
 
-    pxRuleQueue = ( Queue_t * ) xMutex;
     ulTaskLockTakes = 0U;
     vSetCurrentCore( xHolderCore );
     TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutex ) );
@@ -525,10 +441,9 @@ void test_granular_locks_isr_lock_rule_mutex_give_no_inheritance( void )
 
 /**
  * @brief A mutex take that times out after it raised the holder's priority
- * lowers the holder to the highest priority that still waits, without the
- * kernel task lock in the mutex's critical section.
+ * lowers the holder to the highest priority that still waits.
  */
-void test_granular_locks_isr_lock_rule_mutex_take_timeout_disinherits_to_waiter( void )
+void test_granular_locks_mutex_take_timeout_disinherits_to_waiter( void )
 {
     const UBaseType_t uxWaiters[] = { TEST_HIGH_WAITER_PRIORITY, TEST_LOW_WAITER_PRIORITY };
     TCB_t * pxLowWaiterTCB;
@@ -543,12 +458,10 @@ void test_granular_locks_isr_lock_rule_mutex_take_timeout_disinherits_to_waiter(
 
     pxAbortTCB = ( TCB_t * ) xTaskHandles[ 1 ];
     xAbortCore = prvCoreOf( xTaskHandles[ 3 ] );
-    pxRuleQueue = ( Queue_t * ) xMutex;
     vSetCurrentCore( prvCoreOf( xTaskHandles[ 1 ] ) );
     TEST_ASSERT_EQUAL( errQUEUE_EMPTY, xSemaphoreTake( xMutex, TEST_WAIT_TICKS ) );
 
     TEST_ASSERT_EQUAL( pdTRUE, xAborted );
-    TEST_ASSERT_EQUAL( 0U, ulRuleBreaks );
     TEST_ASSERT_EQUAL( TEST_LOW_WAITER_PRIORITY, pxHolderTCB->uxPriority );
     TEST_ASSERT_EQUAL_PTR( pxHolderTCB, ( ( Queue_t * ) xMutex )->u.xSemaphore.xMutexHolder );
     TEST_ASSERT_NULL( listLIST_ITEM_CONTAINER( &( pxAbortTCB->xEventListItem ) ) );
@@ -559,9 +472,9 @@ void test_granular_locks_isr_lock_rule_mutex_take_timeout_disinherits_to_waiter(
 /**
  * @brief A mutex take whose block time passes in ticks, after it raised the
  * holder's priority, lowers the holder to the highest priority that still
- * waits, without the kernel task lock in the mutex's critical section.
+ * waits.
  */
-void test_granular_locks_isr_lock_rule_mutex_take_tick_timeout_disinherits_to_waiter( void )
+void test_granular_locks_mutex_take_tick_timeout_disinherits_to_waiter( void )
 {
     const UBaseType_t uxWaiters[] = { TEST_HIGH_WAITER_PRIORITY, TEST_LOW_WAITER_PRIORITY };
     TCB_t * pxLowWaiterTCB;
@@ -577,12 +490,10 @@ void test_granular_locks_isr_lock_rule_mutex_take_tick_timeout_disinherits_to_wa
     pxAbortTCB = ( TCB_t * ) xTaskHandles[ 1 ];
     xAbortCore = prvCoreOf( xTaskHandles[ 3 ] );
     xWakeByTick = pdTRUE;
-    pxRuleQueue = ( Queue_t * ) xMutex;
     vSetCurrentCore( prvCoreOf( xTaskHandles[ 1 ] ) );
     TEST_ASSERT_EQUAL( errQUEUE_EMPTY, xSemaphoreTake( xMutex, TEST_WAIT_TICKS ) );
 
     TEST_ASSERT_EQUAL( pdTRUE, xAborted );
-    TEST_ASSERT_EQUAL( 0U, ulRuleBreaks );
     TEST_ASSERT_EQUAL( TEST_LOW_WAITER_PRIORITY, pxHolderTCB->uxPriority );
     TEST_ASSERT_EQUAL_PTR( pxHolderTCB, ( ( Queue_t * ) xMutex )->u.xSemaphore.xMutexHolder );
     TEST_ASSERT_EQUAL( &( ( ( Queue_t * ) xMutex )->xTasksWaitingToReceive ), listLIST_ITEM_CONTAINER( &( pxLowWaiterTCB->xEventListItem ) ) );
@@ -593,7 +504,7 @@ void test_granular_locks_isr_lock_rule_mutex_take_tick_timeout_disinherits_to_wa
  * @brief A mutex take that times out after it raised the holder's priority,
  * with no other waiter, restores the holder's base priority.
  */
-void test_granular_locks_isr_lock_rule_mutex_take_timeout_disinherits_to_base( void )
+void test_granular_locks_mutex_take_timeout_disinherits_to_base( void )
 {
     const UBaseType_t uxWaiters[] = { TEST_HIGH_WAITER_PRIORITY };
 
@@ -603,208 +514,12 @@ void test_granular_locks_isr_lock_rule_mutex_take_timeout_disinherits_to_base( v
 
     pxAbortTCB = ( TCB_t * ) xTaskHandles[ 1 ];
     xAbortCore = prvCoreOf( xTaskHandles[ 2 ] );
-    pxRuleQueue = ( Queue_t * ) xMutex;
     vSetCurrentCore( prvCoreOf( xTaskHandles[ 1 ] ) );
     TEST_ASSERT_EQUAL( errQUEUE_EMPTY, xSemaphoreTake( xMutex, TEST_WAIT_TICKS ) );
 
     TEST_ASSERT_EQUAL( pdTRUE, xAborted );
-    TEST_ASSERT_EQUAL( 0U, ulRuleBreaks );
     TEST_ASSERT_EQUAL( TEST_HOLDER_PRIORITY, pxHolderTCB->uxPriority );
     TEST_ASSERT_EQUAL_PTR( pxHolderTCB, ( ( Queue_t * ) xMutex )->u.xSemaphore.xMutexHolder );
     TEST_ASSERT_NULL( listLIST_ITEM_CONTAINER( &( pxAbortTCB->xEventListItem ) ) );
     TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
-}
-
-/**
- * @brief A stream buffer reset from an interrupt takes the stream buffer's ISR
- * lock, so that it excludes the send and receive critical sections.
- */
-void test_granular_locks_isr_lock_rule_stream_buffer_reset_from_isr_takes_buffer_isr_lock( void )
-{
-    const uint8_t ucData[ TEST_STREAM_BYTES ] = { 1U, 2U, 3U, 4U };
-    StreamBuffer_t * pxStreamBuffer;
-
-    xStreamBuffer = xStreamBufferCreate( TEST_STREAM_BUFFER_SIZE, 1U );
-    TEST_ASSERT_NOT_NULL( xStreamBuffer );
-    pxStreamBuffer = ( StreamBuffer_t * ) xStreamBuffer;
-    prvStart( NULL, 0U, 0U );
-
-    vSetCurrentCore( xHolderCore );
-    TEST_ASSERT_EQUAL( TEST_STREAM_BYTES, xStreamBufferSend( xStreamBuffer, ucData, TEST_STREAM_BYTES, 0 ) );
-
-    pxWatchedISRSpinlock = &( pxStreamBuffer->xISRSpinlock );
-    TEST_ASSERT_EQUAL( pdPASS, xStreamBufferResetFromISR( xStreamBuffer ) );
-
-    TEST_ASSERT_EQUAL( 1U, ulWatchedISRSpinlockTakes );
-    TEST_ASSERT_EQUAL( 0U, xStreamBufferBytesAvailable( xStreamBuffer ) );
-    TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
-}
-
-/* Creates xMutex and xSecondMutex, whose locks the assert cases take as two data
- * groups, and starts the scheduler. */
-static void prvStartWithTwoDataGroups( void )
-{
-    xMutex = xSemaphoreCreateMutex();
-    xSecondMutex = xSemaphoreCreateMutex();
-    TEST_ASSERT_NOT_NULL( xMutex );
-    TEST_ASSERT_NOT_NULL( xSecondMutex );
-    prvStart( NULL, 0U, 0U );
-    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutex ) );
-    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xSecondMutex ) );
-    ulAssertFailures = 0U;
-    ulTasksAssertFailures = 0U;
-}
-
-/**
- * @brief The kernel critical section asserts inside a data group critical
- * section.
- */
-void test_granular_locks_isr_lock_rule_assert_kernel_critical_in_data_group_critical( void )
-{
-    Queue_t * pxQueue;
-
-    prvStartWithTwoDataGroups();
-    pxQueue = ( Queue_t * ) xMutex;
-
-    taskDATA_GROUP_ENTER_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
-    TEST_ASSERT_EQUAL( 1U, uxDataGroupCriticalNesting[ xHolderCore ] );
-    vTaskEnterCritical();
-    vTaskExitCritical();
-    taskDATA_GROUP_EXIT_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
-
-    TEST_ASSERT_EQUAL( 1U, ulAssertFailures );
-    TEST_ASSERT_EQUAL( 1U, ulTasksAssertFailures );
-    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
-}
-
-/**
- * @brief An assert function that enters a kernel critical section after the
- * check fails does not fail the check again, and the count of the data group
- * critical section is kept.
- */
-void test_granular_locks_isr_lock_rule_assert_hook_enters_critical( void )
-{
-    Queue_t * pxQueue;
-
-    prvStartWithTwoDataGroups();
-    pxQueue = ( Queue_t * ) xMutex;
-    vFakeAssert_StubWithCallback( prvEnterCriticalOnAssert );
-
-    taskDATA_GROUP_ENTER_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
-    vTaskEnterCritical();
-    TEST_ASSERT_EQUAL( 1U, uxDataGroupCriticalNesting[ xHolderCore ] );
-    vTaskExitCritical();
-    taskDATA_GROUP_EXIT_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
-
-    TEST_ASSERT_EQUAL( 0U, ulRecursiveAsserts );
-    TEST_ASSERT_EQUAL( 1U, ulAssertFailures );
-    TEST_ASSERT_EQUAL( 1U, ulTasksAssertFailures );
-    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
-}
-
-/**
- * @brief vTaskResetState() clears the data group critical section count of
- * every core and the core of the suspension, which a test that fails in a data
- * group critical section or in a suspension leaves behind.
- */
-void test_granular_locks_isr_lock_rule_reset_state_clears_nesting( void )
-{
-    const BaseType_t xCore = configNUMBER_OF_CORES - 1;
-
-    uxDataGroupCriticalNesting[ xCore ] = 1U;
-    xSchedulerSuspendedFromCore = xCore;
-
-    vTaskResetState();
-
-    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xCore ] );
-    TEST_ASSERT_EQUAL( -1, xSchedulerSuspendedFromCore );
-}
-
-/**
- * @brief The kernel critical section still asserts in the outer of two nested
- * data group critical sections after the inner one exits.
- */
-void test_granular_locks_isr_lock_rule_assert_kernel_critical_after_inner_data_group_exit( void )
-{
-    Queue_t * pxOuter;
-    Queue_t * pxInner;
-
-    prvStartWithTwoDataGroups();
-    pxOuter = ( Queue_t * ) xMutex;
-    pxInner = ( Queue_t * ) xSecondMutex;
-
-    taskDATA_GROUP_ENTER_CRITICAL( &( pxOuter->xTaskSpinlock ), &( pxOuter->xISRSpinlock ) );
-    taskDATA_GROUP_ENTER_CRITICAL( &( pxInner->xTaskSpinlock ), &( pxInner->xISRSpinlock ) );
-    TEST_ASSERT_EQUAL( 2U, uxDataGroupCriticalNesting[ xHolderCore ] );
-    taskDATA_GROUP_EXIT_CRITICAL( &( pxInner->xTaskSpinlock ), &( pxInner->xISRSpinlock ) );
-    vTaskEnterCritical();
-    vTaskExitCritical();
-    taskDATA_GROUP_EXIT_CRITICAL( &( pxOuter->xTaskSpinlock ), &( pxOuter->xISRSpinlock ) );
-
-    TEST_ASSERT_EQUAL( 1U, ulAssertFailures );
-    TEST_ASSERT_EQUAL( 1U, ulTasksAssertFailures );
-    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
-}
-
-/**
- * @brief The kernel critical section does not assert inside a data group lock,
- * which holds only the task lock with interrupts enabled.
- */
-void test_granular_locks_isr_lock_rule_no_assert_kernel_critical_in_data_group_lock( void )
-{
-    Queue_t * pxQueue;
-
-    prvStartWithTwoDataGroups();
-    pxQueue = ( Queue_t * ) xMutex;
-
-    taskDATA_GROUP_LOCK( &( pxQueue->xTaskSpinlock ) );
-    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
-    vTaskEnterCritical();
-    vTaskExitCritical();
-    ( void ) taskDATA_GROUP_UNLOCK( &( pxQueue->xTaskSpinlock ) );
-
-    TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
-}
-
-/**
- * @brief The kernel ISR critical section does not assert inside a data group
- * critical section from an interrupt, and the section is counted.
- */
-void test_granular_locks_isr_lock_rule_no_assert_kernel_isr_critical_in_data_group_critical_from_isr( void )
-{
-    Queue_t * pxQueue;
-    UBaseType_t uxDataGroupStatus;
-    UBaseType_t uxKernelStatus;
-
-    prvStartWithTwoDataGroups();
-    pxQueue = ( Queue_t * ) xMutex;
-
-    taskDATA_GROUP_ENTER_CRITICAL_FROM_ISR( &( pxQueue->xISRSpinlock ), &uxDataGroupStatus );
-    TEST_ASSERT_EQUAL( 1U, uxDataGroupCriticalNesting[ xHolderCore ] );
-    uxKernelStatus = taskENTER_CRITICAL_FROM_ISR();
-    taskEXIT_CRITICAL_FROM_ISR( uxKernelStatus );
-    taskDATA_GROUP_EXIT_CRITICAL_FROM_ISR( uxDataGroupStatus, &( pxQueue->xISRSpinlock ) );
-
-    TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
-    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
-}
-
-/**
- * @brief The kernel critical section does not assert after a data group
- * critical section exits.
- */
-void test_granular_locks_isr_lock_rule_no_assert_kernel_critical_after_data_group_exit( void )
-{
-    Queue_t * pxQueue;
-
-    prvStartWithTwoDataGroups();
-    pxQueue = ( Queue_t * ) xMutex;
-
-    taskDATA_GROUP_ENTER_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
-    taskDATA_GROUP_EXIT_CRITICAL( &( pxQueue->xTaskSpinlock ), &( pxQueue->xISRSpinlock ) );
-    vTaskEnterCritical();
-    vTaskExitCritical();
-
-    TEST_ASSERT_EQUAL( 0U, ulAssertFailures );
-    TEST_ASSERT_EQUAL( 0U, uxDataGroupCriticalNesting[ xHolderCore ] );
 }

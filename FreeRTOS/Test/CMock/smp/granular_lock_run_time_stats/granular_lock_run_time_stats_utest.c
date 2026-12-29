@@ -54,6 +54,7 @@
 /* ===========================  GLOBAL VARIABLES  =========================== */
 
 /* The kernel's own locks, defined in tasks.c. */
+extern TCB_t * volatile pxCurrentTCBs[ configNUMBER_OF_CORES ];
 extern portSPINLOCK_TYPE xTaskSpinlock;
 extern portSPINLOCK_TYPE xISRSpinlock;
 
@@ -73,6 +74,9 @@ static uint32_t ulCounterReads = 0U;
 static uint32_t ulCounterReadsWithoutKernelLocks = 0U;
 
 static unsigned long ulRunTimeCounter = 0UL;
+
+/* The task that vApplicationTickHook() resumes, or NULL. */
+static TaskHandle_t xTaskToResume = NULL;
 
 static portSPINLOCK_TYPE xUserTaskSpinlock = portINIT_SPINLOCK_STATIC;
 static portSPINLOCK_TYPE xUserISRSpinlock = portINIT_SPINLOCK_STATIC;
@@ -96,6 +100,14 @@ unsigned long ulGetRunTimeCounterValue( void )
 
     ulRunTimeCounter += 10UL;
     return ulRunTimeCounter;
+}
+
+void vApplicationTickHook( void )
+{
+    if( xTaskToResume != NULL )
+    {
+        ( void ) xTaskResumeFromISR( xTaskToResume );
+    }
 }
 
 void vTestUserEnterCritical( void )
@@ -154,6 +166,7 @@ void setUp( void )
     xCheckCounterReads = pdFALSE;
     ulCounterReads = 0U;
     ulCounterReadsWithoutKernelLocks = 0U;
+    xTaskToResume = NULL;
 }
 
 /*! called after each testcase */
@@ -270,4 +283,65 @@ void test_granular_locks_run_time_counter_takes_kernel_locks( void )
     TEST_ASSERT_EQUAL_UINT32( 0U, ulUserCriticalEntries );
     TEST_ASSERT_EQUAL_UINT32( 0U, xTaskSpinlock.uxLockCount );
     TEST_ASSERT_EQUAL_UINT32( 0U, xISRSpinlock.uxLockCount );
+}
+
+/* Starts the scheduler with a task of priority 1 on one core and tasks of
+ * priority 3 on the others, except the core that runs the timer task. Creates a
+ * suspended task of priority 2, which can only preempt the first task, and
+ * returns the core of the first task. */
+static BaseType_t prvStartWithSuspendedTask( TaskHandle_t * pxSuspendedTask )
+{
+    uint32_t i;
+    BaseType_t xCore;
+
+    xTaskCreate( vSmpTestTask, "Low", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ 0 ] );
+
+    for( i = 1; i < ( configNUMBER_OF_CORES - 1 ); i++ )
+    {
+        xTaskCreate( vSmpTestTask, "High", configMINIMAL_STACK_SIZE, NULL, 3, &xTaskHandles[ i ] );
+    }
+
+    xTaskCreate( vSmpTestTask, "Suspended", configMINIMAL_STACK_SIZE, NULL, 2, pxSuspendedTask );
+    vTaskSuspend( *pxSuspendedTask );
+    vTaskStartScheduler();
+
+    xCore = ( ( TCB_t * ) xTaskHandles[ 0 ] )->xTaskRunState;
+    TEST_ASSERT_TRUE( ( xCore >= 0 ) && ( xCore < configNUMBER_OF_CORES ) );
+
+    return xCore;
+}
+
+/**
+ * @brief xTaskIncrementTick() requests a context switch for a task that the
+ * tick hook readies and that preempts the task of the calling core.
+ */
+void test_granular_locks_tick_hook_readies_higher_priority_task( void )
+{
+    TaskHandle_t xSuspendedTask = NULL;
+    BaseType_t xCore = prvStartWithSuspendedTask( &xSuspendedTask );
+
+    vSetCurrentCore( xCore );
+    TEST_ASSERT_EQUAL( pdFALSE, xTaskIncrementTick() );
+
+    xTaskToResume = xSuspendedTask;
+    TEST_ASSERT_EQUAL( pdTRUE, xTaskIncrementTick() );
+}
+
+/**
+ * @brief xTaskIncrementTick() requests no context switch while the scheduler is
+ * suspended, also when the tick hook readies a higher priority task.
+ */
+void test_granular_locks_tick_hook_readies_task_in_suspension( void )
+{
+    TaskHandle_t xSuspendedTask = NULL;
+    BaseType_t xCore = prvStartWithSuspendedTask( &xSuspendedTask );
+
+    vSetCurrentCore( xCore );
+    vTaskSuspendAll();
+    xTaskToResume = xSuspendedTask;
+    TEST_ASSERT_EQUAL( pdFALSE, xTaskIncrementTick() );
+    xTaskToResume = NULL;
+    ( void ) xTaskResumeAll();
+
+    TEST_ASSERT_EQUAL_PTR( xSuspendedTask, pxCurrentTCBs[ xCore ] );
 }

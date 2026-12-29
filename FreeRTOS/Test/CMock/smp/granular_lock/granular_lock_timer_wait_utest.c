@@ -28,9 +28,8 @@
 /* The timer task wait of granular locks. The timer task reads the time without
  * a suspension and waits with vQueueWaitForMessageRestrictedFromTime(), which
  * takes the timer queue lock before it suspends the scheduler, and places the
- * task with xTaskPlaceOnEventListRestrictedFromTime() for the ticks that are
- * left since the time was read. configASSERT() is defined in this suite, so the
- * lock order check is on. */
+ * task for the ticks that are left since the time was read. configASSERT() is
+ * defined in this suite, so the lock order check is on. */
 
 /* C runtime includes. */
 #include <stdlib.h>
@@ -248,32 +247,27 @@ static BaseType_t prvStart( TickType_t xTickCountStart )
     return xCore;
 }
 
-/* Places the running task of the current core with the scheduler suspended,
- * as vQueueWaitForMessageRestrictedFromTime() does, and checks the result. A
- * placed task waits on pxEventList, and until xTickCount + xTicksLeft on the
- * delayed list or, with xWaitIndefinitely, on the suspended list. */
+/* Waits with the running task of the current core on an empty queue, and checks
+ * the result. A placed task waits on the event list of the queue, and until
+ * xTickCount + xTicksLeft on the delayed list or, with xWaitIndefinitely, on
+ * the suspended list. */
 static void prvPlaceAndCheck( TickType_t xTicksSinceTimeNow,
                               TickType_t xTicksToWait,
                               BaseType_t xWaitIndefinitely,
                               BaseType_t xExpectPlaced,
                               TickType_t xTicksLeft )
 {
-    List_t xEventList;
+    QueueHandle_t xQueue = xQueueCreate( 2, sizeof( uint32_t ) );
+    Queue_t * pxQueue = ( Queue_t * ) xQueue;
     TCB_t * pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
     List_t * pxStateList = listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) );
     const TickType_t xTimeNow = ( TickType_t ) ( xTickCount - xTicksSinceTimeNow );
-    BaseType_t xPlaced;
 
-    vListInitialise( &xEventList );
-
-    vTaskSuspendAll();
-    xPlaced = xTaskPlaceOnEventListRestrictedFromTime( &xEventList, xTimeNow, xTicksToWait, xWaitIndefinitely );
-
-    TEST_ASSERT_EQUAL( xExpectPlaced, xPlaced );
+    vQueueWaitForMessageRestrictedFromTime( xQueue, xTimeNow, xTicksToWait, xWaitIndefinitely );
 
     if( xExpectPlaced != pdFALSE )
     {
-        TEST_ASSERT_EQUAL_PTR( &xEventList, listLIST_ITEM_CONTAINER( &( pxTCB->xEventListItem ) ) );
+        TEST_ASSERT_EQUAL_PTR( &( pxQueue->xTasksWaitingToReceive ), listLIST_ITEM_CONTAINER( &( pxTCB->xEventListItem ) ) );
 
         if( xWaitIndefinitely != pdFALSE )
         {
@@ -290,10 +284,8 @@ static void prvPlaceAndCheck( TickType_t xTicksSinceTimeNow,
         TEST_ASSERT_EQUAL_PTR( pxStateList, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
     }
 
-    /* The caller suspends the scheduler, so the function itself does not. */
-    TEST_ASSERT_EQUAL( 1U, uxSchedulerSuspended );
+    TEST_ASSERT_EQUAL( 0U, uxSchedulerSuspended );
     TEST_ASSERT_EQUAL_UINT32( 0U, ulAssertFailures );
-    ( void ) xTaskResumeAll();
 }
 
 /* At the first interrupt disable with xHookQueue locked and the scheduler

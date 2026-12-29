@@ -196,11 +196,11 @@ static void prvAssertNoLowerPriorityTaskRuns( UBaseType_t uxHighest )
 /* ==============================  Test Cases  ============================== */
 
 /**
- * @brief A core whose task has preemption disabled and already has a yield
- * pending is still marked to yield when a task of a higher priority becomes
- * ready.
+ * @brief A task that has preemption disabled and already has a yield pending
+ * is switched out for a task of a higher priority, which became ready in
+ * between, when it enables preemption.
  */
-void test_granular_locks_single_priority_core_with_pending_yield_is_marked( void )
+void test_granular_locks_single_priority_core_with_pending_yield_switches_at_enable( void )
 {
     TaskHandle_t xHigher = NULL;
     BaseType_t xCore = prvStart();
@@ -217,8 +217,8 @@ void test_granular_locks_single_priority_core_with_pending_yield_is_marked( void
     vSetCurrentCore( ( xCore + 1 ) % configNUMBER_OF_CORES );
     xTaskCreate( vSmpTestTask, "Higher", configMINIMAL_STACK_SIZE, NULL, 2, &xHigher );
 
-    /* The core is marked to yield, and its task still runs. */
-    TEST_ASSERT_EQUAL( TEST_TASK_SCHEDULED_TO_YIELD, pxTCB->xTaskRunState );
+    /* The yield is still pending, and the task still runs. */
+    TEST_ASSERT_EQUAL( pxTCB, ( TCB_t * ) pxCurrentTCBs[ xCore ] );
     TEST_ASSERT_EQUAL( pdTRUE, xYieldPendings[ xCore ] );
 
     vSetCurrentCore( xCore );

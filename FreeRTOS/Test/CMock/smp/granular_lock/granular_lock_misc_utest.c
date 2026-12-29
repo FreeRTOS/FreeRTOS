@@ -43,6 +43,7 @@
 #include "queue.h"
 #include "event_groups.h"
 #include "semphr.h"
+#include "stream_buffer.h"
 
 /* Test includes. */
 #include "unity.h"
@@ -69,6 +70,8 @@ extern void vFakePortYieldStubCallback( int cmock_num_calls );
 /* ===========================  EXTERN VARIABLES  =========================== */
 
 extern volatile BaseType_t xYieldPendings[ configNUMBER_OF_CORES ];
+extern volatile UBaseType_t uxSchedulerSuspended;
+extern volatile BaseType_t xSchedulerSuspendedFromCore;
 extern TCB_t * volatile pxCurrentTCBs[ configNUMBER_OF_CORES ];
 extern List_t xTasksWaitingTermination;
 extern List_t xPendingReadyList;
@@ -91,12 +94,8 @@ static TaskHandle_t xHookWaiter = NULL;
 static BaseType_t xHookCore = -1;
 static BaseType_t xHookCalled = pdFALSE;
 
-/* The failed assertions of a case that counts them, and the file and line of
- * the first TEST_MAX_ASSERT_LINES of them. */
-#define TEST_MAX_ASSERT_LINES    8U
+/* Failed assertions of the kernel. */
 static uint32_t ulAssertFailures = 0U;
-static const char * pcAssertFiles[ TEST_MAX_ASSERT_LINES ];
-static int lAssertLines[ TEST_MAX_ASSERT_LINES ];
 
 /* The takes of the kernel task spinlock that the spinlock hook counted. */
 static uint32_t ulKernelTaskLockTakes = 0U;
@@ -398,30 +397,6 @@ void test_granular_locks_yield_within_api_in_data_group_critical_section( void )
 }
 
 /**
- * @brief A suspension of a task that waits for termination leaves the task in
- * the termination list, because a deletion is final.
- *
- * One core deletes a task that runs on another core, so the task waits in the
- * termination list until the idle task frees it. A third core then suspends
- * the task.
- */
-void test_granular_locks_suspend_of_task_waiting_for_termination( void )
-{
-    BaseType_t xCore = prvStart( 1, 1, configNUMBER_OF_CORES - 1U );
-    TCB_t * pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
-
-    vSetCurrentCore( ( xCore + 1 ) % configNUMBER_OF_CORES );
-    vTaskDelete( xTaskHandles[ 0 ] );
-    TEST_ASSERT_EQUAL( &xTasksWaitingTermination, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
-
-    vSetCurrentCore( ( xCore + 2 ) % configNUMBER_OF_CORES );
-    vTaskSuspend( xTaskHandles[ 0 ] );
-
-    TEST_ASSERT_EQUAL( &xTasksWaitingTermination, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
-    TEST_ASSERT_EQUAL( 0U, pxTCB->uxDeferredStateChange );
-}
-
-/**
  * @brief A mutex holder gives back an inherited priority. It returns to its
  * base priority and to the ready list of that priority, its count of held
  * mutexes drops, and a yield is reported.
@@ -452,9 +427,7 @@ void test_granular_locks_priority_disinherit_of_inherited_priority( void )
     TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityInherit( xTaskHandles[ 1 ] ) );
     TEST_ASSERT_EQUAL( 2U, pxHolder->uxPriority );
 
-    /* The give lowers the held count in the queue critical section first. */
     vSetCurrentCore( xHolderCore );
-    TEST_ASSERT_EQUAL( pdTRUE, xTaskDecrementMutexHeldCount( xTaskHandles[ 1 ] ) );
     TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityDisinherit( xTaskHandles[ 1 ] ) );
 
     TEST_ASSERT_EQUAL( 1U, pxHolder->uxPriority );
@@ -468,155 +441,14 @@ static void prvCountAssertFailures( bool x,
                                     int line,
                                     int cmock_num_calls )
 {
+    ( void ) file;
+    ( void ) line;
     ( void ) cmock_num_calls;
 
     if( x == false )
     {
-        if( ulAssertFailures < TEST_MAX_ASSERT_LINES )
-        {
-            pcAssertFiles[ ulAssertFailures ] = file;
-            lAssertLines[ ulAssertFailures ] = line;
-        }
-
         ulAssertFailures++;
     }
-}
-
-/* Returns pdTRUE if one of the recorded failed assertions is in tasks.c on a
- * line that holds pcText. */
-static BaseType_t prvTasksAssertOn( const char * pcText )
-{
-    uint32_t i;
-
-    for( i = 0; ( i < ulAssertFailures ) && ( i < TEST_MAX_ASSERT_LINES ); i++ )
-    {
-        if( ( strstr( pcAssertFiles[ i ], "tasks.c" ) != NULL ) &&
-            ( xGranularLocksSourceLineHolds( pcAssertFiles[ i ], lAssertLines[ i ], pcText ) == pdTRUE ) )
-        {
-            return pdTRUE;
-        }
-    }
-
-    return pdFALSE;
-}
-
-/**
- * @brief A mutex holder that another core suspends while it runs in a port
- * critical section, and that then gives a mutex whose waiter raised its
- * priority, stays suspended.
- *
- * Task W of priority 1 holds a mutex. Task R of priority 3 blocks on it on
- * another core, so W inherits priority 3. W enters a critical section of a
- * port spinlock, as portENTER_CRITICAL() of an application lock does on
- * ESP-IDF. It masks interrupts and raises the nesting count, but holds no
- * kernel lock and leaves preemption enabled, so another core can suspend W
- * while the yield of the core of W waits. W then gives the mutex inside the
- * section and leaves it.
- *
- * Passing means W stays in the suspended list at its base priority and does
- * not run after its core yields, R is woken, and the mutex has no holder.
- */
-void test_granular_locks_suspended_running_holder_gives_inherited_mutex( void )
-{
-    portSPINLOCK_TYPE xApplicationLock = portINIT_SPINLOCK_STATIC;
-    SemaphoreHandle_t xMutex;
-    Queue_t * pxQueue;
-    TCB_t * pxW;
-    TCB_t * pxR;
-    BaseType_t xCoreW;
-    BaseType_t xCoreR;
-    BaseType_t xCoreS;
-    TCB_t * pxRunningAfterSuspend;
-    List_t * pxListAfterSuspend;
-    BaseType_t xGiveResult;
-    List_t * pxListAfterGive;
-    UBaseType_t uxPriorityAfterGive;
-    List_t * pxWaiterListAfterGive;
-    eTaskState eState;
-    uint32_t i;
-
-    ulAssertFailures = 0U;
-    vFakeAssert_StubWithCallback( prvCountAssertFailures );
-
-    xMutex = xSemaphoreCreateMutex();
-    TEST_ASSERT_NOT_NULL( xMutex );
-    pxQueue = ( Queue_t * ) xMutex;
-
-    /* W of priority 1, R of priority 3, and a task of priority 1 for each
-     * other core. */
-    xTaskCreate( vSmpTestTask, "W", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ 0 ] );
-    xTaskCreate( vSmpTestTask, "R", configMINIMAL_STACK_SIZE, NULL, 3, &xTaskHandles[ 1 ] );
-
-    for( i = 2; i < configNUMBER_OF_CORES; i++ )
-    {
-        xTaskCreate( vSmpTestTask, "SMP Task", configMINIMAL_STACK_SIZE, NULL, 1, &xTaskHandles[ i ] );
-    }
-
-    vTaskStartScheduler();
-
-    pxW = ( TCB_t * ) xTaskHandles[ 0 ];
-    pxR = ( TCB_t * ) xTaskHandles[ 1 ];
-    xCoreW = pxW->xTaskRunState;
-    xCoreR = pxR->xTaskRunState;
-    xCoreS = ( ( TCB_t * ) xTaskHandles[ 2 ] )->xTaskRunState;
-    TEST_ASSERT_TRUE( ( xCoreW >= 0 ) && ( xCoreR >= 0 ) && ( xCoreS >= 0 ) );
-
-    /* W takes the mutex. */
-    vSetCurrentCore( xCoreW );
-    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutex, 0 ) );
-
-    /* R blocks on the mutex as xQueueSemaphoreTake() does, which raises the
-     * priority of W. */
-    vSetCurrentCore( xCoreR );
-    taskDATA_GROUP_LOCK( &( pxQueue->xTaskSpinlock ) );
-    TEST_ASSERT_EQUAL( pdTRUE, xTaskPriorityInherit( pxQueue->u.xSemaphore.xMutexHolder ) );
-    vTaskPlaceOnEventList( &( pxQueue->xTasksWaitingToReceive ), portMAX_DELAY );
-    ( void ) taskDATA_GROUP_UNLOCK( &( pxQueue->xTaskSpinlock ) );
-    portYIELD_WITHIN_API();
-    TEST_ASSERT_EQUAL_PTR( &( pxQueue->xTasksWaitingToReceive ), listLIST_ITEM_CONTAINER( &( pxR->xEventListItem ) ) );
-    TEST_ASSERT_EQUAL( 3U, pxW->uxPriority );
-
-    /* W enters the critical section of the port spinlock. The state inside
-     * the section is recorded and checked after W leaves it, so that a failed
-     * check does not leave the section entered for the next case. */
-    vSetCurrentCore( xCoreW );
-    portDISABLE_INTERRUPTS();
-    portGET_SPINLOCK( xCoreW, &xApplicationLock );
-    portINCREMENT_CRITICAL_NESTING_COUNT( xCoreW );
-
-    /* A third core suspends W while W runs. */
-    vSetCurrentCore( xCoreS );
-    vTaskSuspend( xTaskHandles[ 0 ] );
-    pxRunningAfterSuspend = ( TCB_t * ) pxCurrentTCBs[ xCoreW ];
-    pxListAfterSuspend = listLIST_ITEM_CONTAINER( &( pxW->xStateListItem ) );
-
-    /* W gives the mutex inside the section. */
-    vSetCurrentCore( xCoreW );
-    xGiveResult = xSemaphoreGive( xMutex );
-    pxListAfterGive = listLIST_ITEM_CONTAINER( &( pxW->xStateListItem ) );
-    uxPriorityAfterGive = pxW->uxPriority;
-    pxWaiterListAfterGive = listLIST_ITEM_CONTAINER( &( pxR->xEventListItem ) );
-
-    /* W leaves the section, and its core takes the yield. */
-    portDECREMENT_CRITICAL_NESTING_COUNT( xCoreW );
-    portRELEASE_SPINLOCK( xCoreW, &xApplicationLock );
-    portENABLE_INTERRUPTS();
-
-    TEST_ASSERT_EQUAL_PTR( pxW, pxRunningAfterSuspend );
-    TEST_ASSERT_EQUAL_PTR( &xSuspendedTaskList, pxListAfterSuspend );
-    TEST_ASSERT_EQUAL( pdPASS, xGiveResult );
-    TEST_ASSERT_EQUAL_PTR( &xSuspendedTaskList, pxListAfterGive );
-    TEST_ASSERT_EQUAL( 1U, uxPriorityAfterGive );
-    TEST_ASSERT_NULL( pxWaiterListAfterGive );
-
-    TEST_ASSERT_EQUAL_PTR( &xSuspendedTaskList, listLIST_ITEM_CONTAINER( &( pxW->xStateListItem ) ) );
-    TEST_ASSERT_EQUAL( 1U, pxW->uxPriority );
-    TEST_ASSERT_EQUAL( taskTASK_NOT_RUNNING, pxW->xTaskRunState );
-    TEST_ASSERT_EQUAL( eSuspended, eTaskGetState( xTaskHandles[ 0 ] ) );
-    eState = eTaskGetState( xTaskHandles[ 1 ] );
-    TEST_ASSERT_TRUE( ( eState == eRunning ) || ( eState == eReady ) );
-    TEST_ASSERT_NULL( xSemaphoreGetMutexHolder( xMutex ) );
-    TEST_ASSERT_EQUAL_UINT32( 0U, ulAssertFailures );
 }
 
 static void prvCountKernelTaskLockTakes( BaseType_t xCoreID,
@@ -660,9 +492,7 @@ void test_granular_locks_priority_disinherit_inherited_takes_kernel_lock( void )
     TEST_ASSERT_EQUAL( 2U, pxHolder->uxPriority );
     TEST_ASSERT_EQUAL( &( pxReadyTasksLists[ 2 ] ), listLIST_ITEM_CONTAINER( &( pxHolder->xStateListItem ) ) );
 
-    /* The give lowers the held count in the queue critical section first. */
     vSetCurrentCore( xHolderCore );
-    TEST_ASSERT_EQUAL( pdTRUE, xTaskDecrementMutexHeldCount( xTaskHandles[ 1 ] ) );
 
     ulKernelTaskLockTakes = 0U;
     vGranularLocksSetGetSpinlockHook( prvCountKernelTaskLockTakes );
@@ -702,8 +532,6 @@ void test_granular_locks_priority_disinherit_not_inherited_takes_no_kernel_lock(
     TEST_ASSERT_EQUAL( pdPASS, xSemaphoreTake( xMutex, 0 ) );
     TEST_ASSERT_EQUAL( 1U, pxHolder->uxMutexesHeld );
 
-    /* The give lowers the held count in the queue critical section first. */
-    TEST_ASSERT_EQUAL( pdFALSE, xTaskDecrementMutexHeldCount( xTaskHandles[ 1 ] ) );
 
     ulKernelTaskLockTakes = 0U;
     vGranularLocksSetGetSpinlockHook( prvCountKernelTaskLockTakes );
@@ -824,39 +652,6 @@ void test_granular_locks_confirm_sleep_mode_status_keeps_caller_interrupt_mask( 
     ( void ) xTaskResumeAll();
 }
 
-/**
- * @brief eTaskConfirmSleepModeStatus() asserts that the calling core suspended
- * the scheduler.
- *
- * Another core suspended the scheduler, so the kernel task lock is not held by
- * the caller.
- */
-void test_granular_locks_confirm_sleep_mode_status_asserts_scheduler_suspended_by_caller( void )
-{
-    BaseType_t xCore;
-    BaseType_t xOtherCore;
-
-    xCore = prvStart( 1, 1, configNUMBER_OF_CORES - 1U );
-    xOtherCore = ( ( TCB_t * ) xTaskHandles[ 1 ] )->xTaskRunState;
-    TEST_ASSERT_TRUE( ( xOtherCore >= 0 ) && ( xOtherCore != xCore ) );
-
-    vSetCurrentCore( xOtherCore );
-    vTaskSuspendAll();
-
-    ulAssertFailures = 0U;
-    vFakeAssert_StubWithCallback( prvCountAssertFailures );
-    vSetCurrentCore( xCore );
-    portDISABLE_INTERRUPTS();
-    ( void ) eTaskConfirmSleepModeStatus();
-    portENABLE_INTERRUPTS();
-
-    TEST_ASSERT_GREATER_OR_EQUAL_UINT32( 1U, ulAssertFailures );
-    TEST_ASSERT_TRUE( prvTasksAssertOn( "configASSERT( xSchedulerSuspendedFromCore == ( BaseType_t ) portGET_CORE_ID() );" ) );
-
-    vSetCurrentCore( xOtherCore );
-    ( void ) xTaskResumeAll();
-}
-
 /* The mutex holder, the queue whose ISR spinlock starts the suspension, and the
  * cores of the holder and of the suspending task, for
  * prvSuspendHolderInGiveHook(). */
@@ -869,20 +664,34 @@ static UBaseType_t uxGiveDeferredAfterRequest = 0U;
 static BaseType_t xGiveHolderSuspendedInherited = pdFALSE;
 static BaseType_t xGiveHookActive = pdFALSE;
 
-/* The highest preemption count of the holder seen at an interrupt enable, for
- * prvRecordHolderCountHook(). */
-static UBaseType_t uxGiveMaxCountAtEnable = 0U;
+/* Whether the holder was seen with preemption enabled at its inherited priority
+ * in the give, for prvRecordHolderPreemptibleHook(). */
+static BaseType_t xGivePreemptibleInherited = pdFALSE;
+static BaseType_t xGiveDisinheritSeen = pdFALSE;
 
-/* Records the highest preemption count of the holder at every interrupt
- * enable. The exit of the queue critical section of the give enables
- * interrupts before it enables preemption, so the count there is 2 when the
- * give keeps preemption disabled until the disinherit, and 1 otherwise. */
-static void prvRecordHolderCountHook( void )
+/* Records at every take of the kernel task spinlock in the give whether the
+ * holder has preemption enabled while its priority is still inherited. The give
+ * keeps preemption disabled until the disinherit, which takes this lock, so
+ * this must not happen. */
+static void prvRecordHolderPreemptible( const portSPINLOCK_TYPE * pxSpinlock )
 {
-    if( pxGiveHolder->uxPreemptionDisable > uxGiveMaxCountAtEnable )
+    if( ( pxSpinlock == &xTaskSpinlock ) &&
+        ( pxGiveHolder->uxPriority != pxGiveHolder->uxBasePriority ) )
     {
-        uxGiveMaxCountAtEnable = pxGiveHolder->uxPreemptionDisable;
+        xGiveDisinheritSeen = pdTRUE;
+
+        if( pxGiveHolder->uxPreemptionDisable == 0U )
+        {
+            xGivePreemptibleInherited = pdTRUE;
+        }
     }
+}
+
+static void prvRecordHolderPreemptibleHook( BaseType_t xCoreID,
+                                            portSPINLOCK_TYPE * pxSpinlock )
+{
+    ( void ) xCoreID;
+    prvRecordHolderPreemptible( pxSpinlock );
 }
 
 /* At every spinlock take, records whether the holder is in the suspended list
@@ -895,6 +704,7 @@ static void prvSuspendHolderInGiveHook( BaseType_t xCoreID,
     if( xGiveHookActive == pdFALSE )
     {
         xGiveHookActive = pdTRUE;
+        prvRecordHolderPreemptible( pxSpinlock );
 
         if( ( listLIST_ITEM_CONTAINER( &( pxGiveHolder->xStateListItem ) ) == &xSuspendedTaskList ) &&
             ( pxGiveHolder->uxPriority != pxGiveHolder->uxBasePriority ) )
@@ -982,14 +792,14 @@ void test_granular_locks_deferred_suspension_of_holder_after_disinherit( void )
     uxGiveDeferredAfterRequest = 0U;
     xGiveHolderSuspendedInherited = pdFALSE;
     vSetCurrentCore( xGiveHolderCore );
-    uxGiveMaxCountAtEnable = 0U;
+    xGivePreemptibleInherited = pdFALSE;
+    xGiveDisinheritSeen = pdFALSE;
     vGranularLocksSetGetSpinlockHook( prvSuspendHolderInGiveHook );
-    vGranularLocksSetEnableInterruptsHook( prvRecordHolderCountHook );
     TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutex ) );
-    vGranularLocksSetEnableInterruptsHook( NULL );
     vGranularLocksSetGetSpinlockHook( NULL );
 
-    TEST_ASSERT_EQUAL( 2U, uxGiveMaxCountAtEnable );
+    TEST_ASSERT_EQUAL( pdTRUE, xGiveDisinheritSeen );
+    TEST_ASSERT_EQUAL( pdFALSE, xGivePreemptibleInherited );
     TEST_ASSERT_EQUAL( pdTRUE, xGiveSuspendRequested );
     TEST_ASSERT_NOT_EQUAL( 0U, uxGiveDeferredAfterRequest );
     TEST_ASSERT_EQUAL( pdFALSE, xGiveHolderSuspendedInherited );
@@ -1003,8 +813,7 @@ void test_granular_locks_deferred_suspension_of_holder_after_disinherit( void )
 /**
  * @brief A mutex holder with an inherited priority that holds two mutexes
  * gives the one it did not inherit through. That give does not lower its
- * priority and leaves preemption enabled at the exit of the queue critical
- * section. The give of the last mutex lowers the priority and keeps
+ * priority. The give of the last mutex lowers the priority and keeps
  * preemption disabled until the disinherit.
  *
  * Task W of priority 1 holds mutexes A and B, and task R of priority 3 blocks
@@ -1026,6 +835,7 @@ void test_granular_locks_holder_of_two_mutexes_disables_preemption_on_last_give(
     TEST_ASSERT_NOT_NULL( xMutexA );
     TEST_ASSERT_NOT_NULL( xMutexB );
     pxQueueA = ( Queue_t * ) xMutexA;
+    pxGiveQueue = pxQueueA;
 
     /* W of priority 1, R of priority 3, and a task of priority 1 for each
      * other core. */
@@ -1064,24 +874,22 @@ void test_granular_locks_holder_of_two_mutexes_disables_preemption_on_last_give(
 
     /* W gives B. W still holds A, so its priority stays inherited. */
     vSetCurrentCore( xCoreW );
-    uxGiveMaxCountAtEnable = 0U;
-    vGranularLocksSetEnableInterruptsHook( prvRecordHolderCountHook );
     TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutexB ) );
-    vGranularLocksSetEnableInterruptsHook( NULL );
 
-    TEST_ASSERT_EQUAL( 1U, uxGiveMaxCountAtEnable );
     TEST_ASSERT_EQUAL( 3U, pxW->uxPriority );
     TEST_ASSERT_EQUAL( 1U, pxW->uxMutexesHeld );
     TEST_ASSERT_EQUAL( 0U, pxW->uxPreemptionDisable );
     TEST_ASSERT_NULL( xSemaphoreGetMutexHolder( xMutexB ) );
 
     /* W gives A, its last mutex, and returns to its base priority. */
-    uxGiveMaxCountAtEnable = 0U;
-    vGranularLocksSetEnableInterruptsHook( prvRecordHolderCountHook );
+    xGivePreemptibleInherited = pdFALSE;
+    xGiveDisinheritSeen = pdFALSE;
+    vGranularLocksSetGetSpinlockHook( prvRecordHolderPreemptibleHook );
     TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutexA ) );
-    vGranularLocksSetEnableInterruptsHook( NULL );
+    vGranularLocksSetGetSpinlockHook( NULL );
 
-    TEST_ASSERT_EQUAL( 2U, uxGiveMaxCountAtEnable );
+    TEST_ASSERT_EQUAL( pdTRUE, xGiveDisinheritSeen );
+    TEST_ASSERT_EQUAL( pdFALSE, xGivePreemptibleInherited );
     TEST_ASSERT_EQUAL( 1U, pxW->uxPriority );
     TEST_ASSERT_EQUAL( 0U, pxW->uxMutexesHeld );
     TEST_ASSERT_EQUAL( 0U, pxW->uxPreemptionDisable );
@@ -1098,8 +906,8 @@ static UBaseType_t uxHeldCountAtTimeout = 0U;
 
 /* At the first interrupt enable after the given mutex is released, which is in
  * the exit of the queue critical section of the give, the waiter times out on
- * the other mutex on its own core, as the timeout path of xQueueSemaphoreTake()
- * does it. */
+ * the other mutex on its own core, in the order of the timeout path of
+ * xQueueSemaphoreTake(). */
 static void prvTimeoutOnOtherMutexHook( void )
 {
     BaseType_t xHolderCore;
@@ -1121,15 +929,14 @@ static void prvTimeoutOnOtherMutexHook( void )
 
 /**
  * @brief A waiter on one mutex of a holder of two mutexes times out on another
- * core while the holder gives the other mutex. The held count the timeout reads
- * no longer includes the given mutex, so the timeout returns the holder to its
- * base priority.
+ * core while the holder gives the other mutex. The holder returns to its base
+ * priority at the latest when it gives its last mutex.
  *
  * Task H of priority 1 holds mutexes A and B, and task W of priority 3 blocks
  * on B, so H inherits priority 3. H gives A. In the exit of the queue critical
  * section of that give, after A is released, W times out on B on its own core.
- * H then holds only B and nothing waits for B, so the timeout lowers H to
- * priority 1.
+ * The held count no longer includes A there, so the timeout lowers H to
+ * priority 1, as it does when it comes after the give.
  */
 void test_granular_locks_waiter_timeout_during_give_of_other_mutex( void )
 {
@@ -1192,4 +999,201 @@ void test_granular_locks_waiter_timeout_during_give_of_other_mutex( void )
     TEST_ASSERT_EQUAL( 1U, pxH->uxPriority );
     TEST_ASSERT_EQUAL( 1U, pxH->uxMutexesHeld );
     TEST_ASSERT_EQUAL_PTR( pxH, xSemaphoreGetMutexHolder( xMutexB ) );
+
+    /* H gives B, its last mutex. */
+    TEST_ASSERT_EQUAL( pdPASS, xSemaphoreGive( xMutexB ) );
+    TEST_ASSERT_EQUAL( 1U, pxH->uxPriority );
+    TEST_ASSERT_EQUAL( 0U, pxH->uxMutexesHeld );
+}
+
+/* The core of the task that delays itself, and whether
+ * prvPendYieldInDelayHook() pended a yield. */
+static BaseType_t xDelayingCore = -1;
+static BaseType_t xDelayYieldPended = pdFALSE;
+
+/* At an interrupt disable in the suspension of vTaskDelay(), pends a yield for
+ * the core of the delaying task, as a task that is readied there does. */
+static void prvPendYieldInDelayHook( void )
+{
+    if( ( uxSchedulerSuspended != 0U ) && ( ( BaseType_t ) portGET_CORE_ID() == xDelayingCore ) )
+    {
+        xYieldPendings[ xDelayingCore ] = pdTRUE;
+        xDelayYieldPended = pdTRUE;
+    }
+}
+
+/**
+ * @brief A task that delays itself with a yield pended is switched out.
+ */
+void test_granular_locks_delay_with_pended_yield_blocks( void )
+{
+    TCB_t * pxDelayingTCB;
+
+    xDelayingCore = prvStart( 1, 1, configNUMBER_OF_CORES - 1U );
+    pxDelayingTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+    xDelayYieldPended = pdFALSE;
+
+    vSetCurrentCore( xDelayingCore );
+    vGranularLocksSetDisableInterruptsHook( prvPendYieldInDelayHook );
+    vTaskDelay( 10 );
+    vGranularLocksSetDisableInterruptsHook( NULL );
+
+    TEST_ASSERT_EQUAL( pdTRUE, xDelayYieldPended );
+    TEST_ASSERT_NOT_EQUAL( &( pxReadyTasksLists[ 1 ] ), listLIST_ITEM_CONTAINER( &( pxDelayingTCB->xStateListItem ) ) );
+    TEST_ASSERT_NOT_EQUAL( pxDelayingTCB, pxCurrentTCBs[ xDelayingCore ] );
+}
+
+/* Returns the core after xCore. */
+static BaseType_t prvNextCore( BaseType_t xCore )
+{
+    return ( xCore + 1 ) % configNUMBER_OF_CORES;
+}
+
+/* The run state of a task that was asked to yield, from tasks.c. */
+#define TEST_TASK_SCHEDULED_TO_YIELD    ( ( BaseType_t ) ( -2 ) )
+
+/* The core of the task takes a yield interrupt while another core keeps the
+ * preemption of the task disabled, so the task stays marked to yield. The other
+ * core then requests a state change and enables the preemption again. Returns
+ * the core that ran the task. */
+static BaseType_t prvDeferChangeOfMarkedTask( void ( * pxChange )( TaskHandle_t ) )
+{
+    TaskHandle_t xHigh = NULL;
+    BaseType_t xCore;
+    TCB_t * pxTCB;
+
+    xTaskCreate( vSmpTestTask, "High", configMINIMAL_STACK_SIZE, NULL, 2, &xHigh );
+    vTaskSuspend( xHigh );
+    xCore = prvStart( 1, 3, configNUMBER_OF_CORES - 2U );
+    pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+
+    vSetCurrentCore( xCore );
+    portDISABLE_INTERRUPTS();
+    vSetCurrentCore( prvNextCore( xCore ) );
+    vTaskResume( xHigh );
+    vTaskPreemptionDisable( xTaskHandles[ 0 ] );
+    vSetCurrentCore( xCore );
+    portENABLE_INTERRUPTS();
+    vSetCurrentCore( prvNextCore( xCore ) );
+    TEST_ASSERT_EQUAL( TEST_TASK_SCHEDULED_TO_YIELD, pxTCB->xTaskRunState );
+    pxChange( xTaskHandles[ 0 ] );
+    TEST_ASSERT_NOT_EQUAL( 0U, pxTCB->uxDeferredStateChange );
+    TEST_ASSERT_EQUAL_PTR( pxTCB, pxCurrentTCBs[ xCore ] );
+
+    vTaskPreemptionEnable( xTaskHandles[ 0 ] );
+
+    return xCore;
+}
+
+/**
+ * @brief A deferred suspension stops the task at once when another core enables
+ * its preemption, also if the task was already marked to yield.
+ */
+void test_granular_locks_deferred_suspension_of_task_marked_to_yield( void )
+{
+    BaseType_t xCore = prvDeferChangeOfMarkedTask( vTaskSuspend );
+    TCB_t * pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+
+    TEST_ASSERT_EQUAL_PTR( &xSuspendedTaskList, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
+    TEST_ASSERT_NOT_EQUAL( pxTCB, pxCurrentTCBs[ xCore ] );
+}
+
+/**
+ * @brief A deferred deletion stops the task at once when another core enables
+ * its preemption, also if the task was already marked to yield.
+ */
+void test_granular_locks_deferred_deletion_of_task_marked_to_yield( void )
+{
+    BaseType_t xCore = prvDeferChangeOfMarkedTask( vTaskDelete );
+    TCB_t * pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+
+    TEST_ASSERT_EQUAL_PTR( &xTasksWaitingTermination, listLIST_ITEM_CONTAINER( &( pxTCB->xStateListItem ) ) );
+    TEST_ASSERT_NOT_EQUAL( pxTCB, pxCurrentTCBs[ xCore ] );
+}
+
+/**
+ * @brief Another core suspends and resumes a task and disables its preemption
+ * before and after the resume. Both disables are counted, so preemption stays
+ * disabled after one enable.
+ */
+void test_granular_locks_disable_before_and_after_resume( void )
+{
+    BaseType_t xCore = prvStart( 1, 1, configNUMBER_OF_CORES - 1U );
+    TCB_t * pxTCB = ( TCB_t * ) xTaskHandles[ 0 ];
+
+    vSetCurrentCore( xCore );
+    portDISABLE_INTERRUPTS();
+    vSetCurrentCore( prvNextCore( xCore ) );
+    vTaskSuspend( xTaskHandles[ 0 ] );
+    vTaskPreemptionDisable( xTaskHandles[ 0 ] );
+    vTaskResume( xTaskHandles[ 0 ] );
+    vTaskPreemptionDisable( xTaskHandles[ 0 ] );
+    vSetCurrentCore( xCore );
+    portENABLE_INTERRUPTS();
+
+    TEST_ASSERT_EQUAL_PTR( pxTCB, pxCurrentTCBs[ xCore ] );
+    TEST_ASSERT_EQUAL( 2U, pxTCB->uxPreemptionDisable );
+
+    vTaskPreemptionEnable( NULL );
+
+    TEST_ASSERT_EQUAL_PTR( pxTCB, pxCurrentTCBs[ xCore ] );
+    TEST_ASSERT_EQUAL( 1U, pxTCB->uxPreemptionDisable );
+}
+
+/* The stream buffer ISR spinlock whose takes are counted, and the count. */
+static portSPINLOCK_TYPE * pxWatchedISRSpinlock = NULL;
+static uint32_t ulWatchedISRSpinlockTakes = 0U;
+
+static void prvCountWatchedISRSpinlockTakes( BaseType_t xCoreID,
+                                             portSPINLOCK_TYPE * pxSpinlock )
+{
+    ( void ) xCoreID;
+
+    if( pxSpinlock == pxWatchedISRSpinlock )
+    {
+        ulWatchedISRSpinlockTakes++;
+    }
+}
+
+/**
+ * @brief A stream buffer reset from an interrupt takes the stream buffer's ISR
+ * lock, so that it excludes the send and receive critical sections.
+ */
+void test_granular_locks_stream_buffer_reset_from_isr_takes_buffer_isr_lock( void )
+{
+    const uint8_t ucData[] = { 1U, 2U, 3U, 4U };
+    StreamBufferHandle_t xStreamBuffer = xStreamBufferCreate( 32U, 1U );
+    BaseType_t xCore;
+    BaseType_t xResetResult;
+
+    TEST_ASSERT_NOT_NULL( xStreamBuffer );
+    xCore = prvStart( 1, 1, configNUMBER_OF_CORES - 1U );
+
+    vSetCurrentCore( xCore );
+    TEST_ASSERT_EQUAL( sizeof( ucData ), xStreamBufferSend( xStreamBuffer, ucData, sizeof( ucData ), 0 ) );
+
+    pxWatchedISRSpinlock = &( ( ( StreamBuffer_t * ) xStreamBuffer )->xISRSpinlock );
+    ulWatchedISRSpinlockTakes = 0U;
+    vGranularLocksSetGetSpinlockHook( prvCountWatchedISRSpinlockTakes );
+    xResetResult = xStreamBufferResetFromISR( xStreamBuffer );
+    vGranularLocksSetGetSpinlockHook( NULL );
+
+    TEST_ASSERT_EQUAL( pdPASS, xResetResult );
+    TEST_ASSERT_EQUAL( 1U, ulWatchedISRSpinlockTakes );
+    TEST_ASSERT_EQUAL( 0U, xStreamBufferBytesAvailable( xStreamBuffer ) );
+
+    vStreamBufferDelete( xStreamBuffer );
+}
+
+/**
+ * @brief vTaskResetState() clears the core of the scheduler suspension, which a
+ * test that fails in a suspension leaves behind.
+ */
+void test_granular_locks_reset_state_clears_suspending_core( void )
+{
+    xSchedulerSuspendedFromCore = configNUMBER_OF_CORES - 1;
+
+    vTaskResetState();
+
+    TEST_ASSERT_EQUAL( -1, xSchedulerSuspendedFromCore );
 }

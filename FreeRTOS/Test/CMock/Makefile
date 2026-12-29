@@ -15,6 +15,7 @@ UNITS       +=  stream_buffer
 UNITS       +=  message_buffer
 UNITS       +=  event_groups
 UNITS       +=  smp
+UNITS       +=  heap
 
 .PHONY: makefile.in
 

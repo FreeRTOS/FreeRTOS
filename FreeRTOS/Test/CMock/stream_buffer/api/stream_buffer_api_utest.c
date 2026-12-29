@@ -1237,6 +1237,42 @@ void test_xStreamBufferReset_success( void )
 }
 
 /**
+ * @brief Check that a reset preserves the configured notification index.
+ */
+void test_xStreamBufferReset_preserves_notification_index( void )
+{
+    UBaseType_t uxNotificationIndex;
+
+    xStreamBuffer = xStreamBufferCreate( TEST_STREAM_BUFFER_SIZE, TEST_STREAM_BUFFER_TRIGGER_LEVEL );
+    TEST_ASSERT_NOT_NULL( xStreamBuffer );
+    vStreamBufferSetStreamBufferNotificationIndex( xStreamBuffer, TEST_STREAM_BUFFER_NOTIFICATION_INDEX );
+
+    TEST_ASSERT_EQUAL( pdPASS, xStreamBufferReset( xStreamBuffer ) );
+    uxNotificationIndex = uxStreamBufferGetStreamBufferNotificationIndex( xStreamBuffer );
+    vStreamBufferDelete( xStreamBuffer );
+
+    TEST_ASSERT_EQUAL( TEST_STREAM_BUFFER_NOTIFICATION_INDEX, uxNotificationIndex );
+}
+
+/**
+ * @brief Check that an ISR reset preserves the configured notification index.
+ */
+void test_xStreamBufferResetFromISR_preserves_notification_index( void )
+{
+    UBaseType_t uxNotificationIndex;
+
+    xStreamBuffer = xStreamBufferCreate( TEST_STREAM_BUFFER_SIZE, TEST_STREAM_BUFFER_TRIGGER_LEVEL );
+    TEST_ASSERT_NOT_NULL( xStreamBuffer );
+    vStreamBufferSetStreamBufferNotificationIndex( xStreamBuffer, TEST_STREAM_BUFFER_NOTIFICATION_INDEX );
+
+    TEST_ASSERT_EQUAL( pdPASS, xStreamBufferResetFromISR( xStreamBuffer ) );
+    uxNotificationIndex = uxStreamBufferGetStreamBufferNotificationIndex( xStreamBuffer );
+    vStreamBufferDelete( xStreamBuffer );
+
+    TEST_ASSERT_EQUAL( TEST_STREAM_BUFFER_NOTIFICATION_INDEX, uxNotificationIndex );
+}
+
+/**
  * @brief Resetting a null stream buffer should fail assertion.
  */
 void test_xStreamBufferReset_null_stream_buffer( void )

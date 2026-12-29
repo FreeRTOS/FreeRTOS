@@ -202,16 +202,16 @@ static portTASK_FUNCTION( vBlockingQueueProducer, pvParameters )
             ++usValue;
 
             #if ( configNUMBER_OF_CORES > 1 )
-            {
-                if( pxQueueParameters->xBlockTime == 0 )
                 {
-                    vTaskDelay( blckqSHORT_DELAY );
+                    if( pxQueueParameters->xBlockTime == 0 )
+                    {
+                        vTaskDelay( blckqSHORT_DELAY );
+                    }
                 }
-            }
             #elif configUSE_PREEMPTION == 0
-            {
-                taskYIELD();
-            }
+                {
+                    taskYIELD();
+                }
             #endif /* if ( configNUMBER_OF_CORES > 1 ) */
         }
     }
@@ -252,19 +252,19 @@ static portTASK_FUNCTION( vBlockingQueueConsumer, pvParameters )
             }
 
             #if ( configNUMBER_OF_CORES > 1 )
-            {
-                if( pxQueueParameters->xBlockTime == 0 )
                 {
-                    vTaskDelay( blckqSHORT_DELAY );
+                    if( pxQueueParameters->xBlockTime == 0 )
+                    {
+                        vTaskDelay( blckqSHORT_DELAY );
+                    }
                 }
-            }
             #elif configUSE_PREEMPTION == 0
-            {
-                if( pxQueueParameters->xBlockTime == 0 )
                 {
-                    taskYIELD();
+                    if( pxQueueParameters->xBlockTime == 0 )
+                    {
+                        taskYIELD();
+                    }
                 }
-            }
             #endif /* if ( configNUMBER_OF_CORES > 1 ) */
         }
     }

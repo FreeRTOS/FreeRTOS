@@ -844,7 +844,6 @@ void vTimerPeriodicISRTests( void )
     static TickType_t uxTick = ( TickType_t ) -1;
 
     #if ( configTIMER_TASK_PRIORITY != ( configMAX_PRIORITIES - 1 ) )
-
         /* The timer service task is not the highest priority task, so it cannot
          * be assumed that timings will be exact.  Timers should never call their
          * callback before their expiry time, but a margin is permissible for calling

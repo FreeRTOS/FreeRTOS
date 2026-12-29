@@ -24,22 +24,22 @@
  *
  */
 #ifndef CONSOLE_H
-    #define CONSOLE_H
+#define CONSOLE_H
 
-    #ifdef __cplusplus
+#ifdef __cplusplus
     extern "C" {
-    #endif
+#endif
 
 /*-----------------------------------------------------------
 * Example console I/O wrappers.
 *----------------------------------------------------------*/
 
-    void console_init( void );
-    void console_print( const char * fmt,
-                        ... );
+void console_init( void );
+void console_print( const char * fmt,
+                    ... );
 
-    #ifdef __cplusplus
-}
-    #endif
+#ifdef __cplusplus
+    }
+#endif
 
 #endif /* CONSOLE_H */

@@ -122,7 +122,7 @@ void vConfigureTimerForRunTimeStats( void );
 void vAssertCalled( const char * pcFile,
                     uint32_t ulLine );
 
-#define configASSERT( x )    if( ( x ) == 0 ) TEST_ABORT( )
+#define configASSERT( x )    if( ( x ) == 0 ) TEST_ABORT()
 
 /* The function that implements FreeRTOS printf style output, and the macro
  * that maps the configPRINTF() macros to that function. */

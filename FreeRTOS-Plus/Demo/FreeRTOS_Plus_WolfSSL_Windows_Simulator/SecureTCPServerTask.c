@@ -214,9 +214,9 @@ static void prvInitialiseWolfSSL( void )
     int32_t iReturn;
 
     #ifdef DEBUG_WOLFSSL
-    {
-        wolfSSL_Debugging_ON();
-    }
+        {
+            wolfSSL_Debugging_ON();
+        }
     #endif
 
     /* Initialise wolfSSL.  This must be done before any other wolfSSL functions

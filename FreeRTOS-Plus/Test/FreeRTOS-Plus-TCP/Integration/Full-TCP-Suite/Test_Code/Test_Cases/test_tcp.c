@@ -518,19 +518,19 @@ static BaseType_t prvNonSecureConnectHelper( Socket_t xSocketLocal,
     * listening to tcptestECHO_PORT on this computer's IP address. */
 
     #if defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 )
-    {
-        pxHostAddress->sin_address.ulIP_IPv4 = FreeRTOS_inet_addr_quick( tcptestECHO_SERVER_ADDR0,
-                                                                         tcptestECHO_SERVER_ADDR1,
-                                                                         tcptestECHO_SERVER_ADDR2,
-                                                                         tcptestECHO_SERVER_ADDR3 );
-    }
+        {
+            pxHostAddress->sin_address.ulIP_IPv4 = FreeRTOS_inet_addr_quick( tcptestECHO_SERVER_ADDR0,
+                                                                             tcptestECHO_SERVER_ADDR1,
+                                                                             tcptestECHO_SERVER_ADDR2,
+                                                                             tcptestECHO_SERVER_ADDR3 );
+        }
     #else
-    {
-        pxHostAddress->sin_addr = FreeRTOS_inet_addr_quick( tcptestECHO_SERVER_ADDR0,
-                                                            tcptestECHO_SERVER_ADDR1,
-                                                            tcptestECHO_SERVER_ADDR2,
-                                                            tcptestECHO_SERVER_ADDR3 );
-    }
+        {
+            pxHostAddress->sin_addr = FreeRTOS_inet_addr_quick( tcptestECHO_SERVER_ADDR0,
+                                                                tcptestECHO_SERVER_ADDR1,
+                                                                tcptestECHO_SERVER_ADDR2,
+                                                                tcptestECHO_SERVER_ADDR3 );
+        }
     #endif /* defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 ) */
 
     pxHostAddress->sin_port = FreeRTOS_htons( tcptestECHO_PORT );
@@ -1831,13 +1831,13 @@ static void prvFreeRTOS_connect_InvalidParams( void )
     xEchoServerAddress.sin_port = FreeRTOS_htons( tcptestECHO_PORT );
 
     #if defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 )
-    {
-        xEchoServerAddress.sin_address.ulIP_IPv4 = ulEchoServerIP;
-    }
+        {
+            xEchoServerAddress.sin_address.ulIP_IPv4 = ulEchoServerIP;
+        }
     #else
-    {
-        xEchoServerAddress.sin_addr = ulEchoServerIP;
-    }
+        {
+            xEchoServerAddress.sin_addr = ulEchoServerIP;
+        }
     #endif /* defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 ) */
 
     xEchoServerAddress.sin_family = FREERTOS_AF_INET;
@@ -1860,13 +1860,13 @@ static void prvFreeRTOS_connect_InvalidParams( void )
     TEST_ASSERT_NOT_EQUAL_MESSAGE( FREERTOS_INVALID_SOCKET, xSocket, "Socket creation failed" );
 
     #if defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 )
-    {
-        xEchoServerAddress.sin_address.ulIP_IPv4 = FreeRTOS_inet_addr_quick( 0, 0, 0, 0 );
-    }
+        {
+            xEchoServerAddress.sin_address.ulIP_IPv4 = FreeRTOS_inet_addr_quick( 0, 0, 0, 0 );
+        }
     #else
-    {
-        xEchoServerAddress.sin_addr = FreeRTOS_inet_addr_quick( 0, 0, 0, 0 );
-    }
+        {
+            xEchoServerAddress.sin_addr = FreeRTOS_inet_addr_quick( 0, 0, 0, 0 );
+        }
     #endif /* defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 ) */
 
     xEchoServerAddress.sin_family = FREERTOS_AF_INET;
@@ -1889,13 +1889,13 @@ static void prvFreeRTOS_connect_InvalidParams( void )
     xEchoServerAddress.sin_port = FreeRTOS_htons( 0 );
 
     #if defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 )
-    {
-        xEchoServerAddress.sin_address.ulIP_IPv4 = ulEchoServerIP;
-    }
+        {
+            xEchoServerAddress.sin_address.ulIP_IPv4 = ulEchoServerIP;
+        }
     #else
-    {
-        xEchoServerAddress.sin_addr = ulEchoServerIP;
-    }
+        {
+            xEchoServerAddress.sin_addr = ulEchoServerIP;
+        }
     #endif /* defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 ) */
 
     xEchoServerAddress.sin_family = FREERTOS_AF_INET;
@@ -2501,12 +2501,10 @@ TEST( Full_TCP, TCP_htons_HappyCase )
     usNetworkOrderValue = FreeRTOS_htons( 0x1234 );
 
     #if defined( ipconfigBYTE_ORDER ) && ( ipconfigBYTE_ORDER == pdFREERTOS_LITTLE_ENDIAN )
-
         /* If the platform we are running on, is little
          * endian, bytes must have been swapped. */
         TEST_ASSERT_EQUAL_INT16_MESSAGE( 0x3412, usNetworkOrderValue, "FreeRTOS_htons returned incorrect value." );
     #else
-
         /* If the platform we are running on, is big
          * endian, the output value must be same as
          * the input value. */
@@ -2586,13 +2584,11 @@ TEST( Full_TCP, TCP_inet_addr_quick_HappyCase )
     ulPackedIpAddress = FreeRTOS_inet_addr_quick( 192, 168, 2, 6 );
 
     #if defined( ipconfigBYTE_ORDER ) && ( ipconfigBYTE_ORDER == pdFREERTOS_LITTLE_ENDIAN )
-
         /* The expected return value of FreeRTOS_inet_addr_quick
          * on a little endian platform must be same as the correct
          * hand calculated value. */
         TEST_ASSERT_EQUAL_INT32_MESSAGE( 0x0602A8C0, ulPackedIpAddress, "FreeRTOS_inet_addr_quick returned incorrect value." );
     #else
-
         /* The expected return value of FreeRTOS_inet_addr_quick
          * on a big endian platform must be same as the correct
          * hand calculated value. */

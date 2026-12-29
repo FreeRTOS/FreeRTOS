@@ -81,13 +81,13 @@ typedef struct ExampleDebugStatEntry
     #define iptraceNETWORK_BUFFER_OBTAINED_FROM_ISR( pxBufferAddress )    vExampleDebugStatUpdate( iptraceID_NETWORK_BUFFER_OBTAINED, uxQueueMessagesWaiting( ( xQueueHandle ) xNetworkBufferSemaphore ) )
 
     #define iptraceNETWORK_EVENT_RECEIVED( eEvent )                           \
-    {                                                                         \
-        uint16_t usSpace;                                                     \
-        usSpace = ( uint16_t ) uxQueueMessagesWaiting( xNetworkEventQueue );  \
-        /* Minus one as an event was removed before the space was queried. */ \
-        usSpace = ( ipconfigEVENT_QUEUE_LENGTH - usSpace ) - 1;               \
-        vExampleDebugStatUpdate( iptraceID_NETWORK_EVENT_RECEIVED, usSpace ); \
-    }
+        {                                                                         \
+            uint16_t usSpace;                                                     \
+            usSpace = ( uint16_t ) uxQueueMessagesWaiting( xNetworkEventQueue );  \
+            /* Minus one as an event was removed before the space was queried. */ \
+            usSpace = ( ipconfigEVENT_QUEUE_LENGTH - usSpace ) - 1;               \
+            vExampleDebugStatUpdate( iptraceID_NETWORK_EVENT_RECEIVED, usSpace ); \
+        }
 
     #define iptraceFAILED_TO_OBTAIN_NETWORK_BUFFER()                       vExampleDebugStatUpdate( iptraceID_FAILED_TO_OBTAIN_NETWORK_BUFFER, 0 )
     #define iptraceARP_TABLE_ENTRY_EXPIRED( ulIPAddress )                  vExampleDebugStatUpdate( iptraceID_ARP_TABLE_ENTRY_EXPIRED, 0 )

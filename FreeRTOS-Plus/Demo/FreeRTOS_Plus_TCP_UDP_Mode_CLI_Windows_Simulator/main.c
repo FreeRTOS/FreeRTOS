@@ -155,11 +155,11 @@ int main( void )
 
         /* === End-point 0 === */
         FreeRTOS_FillEndPoint( &( xInterfaces[ 0 ] ), &( xEndPoints[ 0 ] ), ucIPAddress, ucNetMask, ucGatewayAddress, ucDNSServerAddress, ucMACAddress );
-    #if ( ipconfigUSE_DHCP != 0 )
-        {
-            /* End-point 0 wants to use DHCPv4. */
-            xEndPoints[ 0 ].bits.bWantDHCP = pdTRUE;
-        }
+        #if ( ipconfigUSE_DHCP != 0 )
+            {
+                /* End-point 0 wants to use DHCPv4. */
+                xEndPoints[ 0 ].bits.bWantDHCP = pdTRUE;
+            }
         #endif /* ( ipconfigUSE_DHCP != 0 ) */
 
         xResult = FreeRTOS_IPInit_Multi();

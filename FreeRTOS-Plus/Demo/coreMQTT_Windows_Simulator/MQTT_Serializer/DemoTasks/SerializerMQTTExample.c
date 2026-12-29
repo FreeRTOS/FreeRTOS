@@ -612,13 +612,13 @@ static Socket_t prvCreateTCPConnectionToBroker( void )
             xBrokerAddress.sin_port = FreeRTOS_htons( democonfigMQTT_BROKER_PORT );
 
             #if defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 )
-            {
-                xBrokerAddress.sin_address.ulIP_IPv4 = ulBrokerIPAddress;
-            }
+                {
+                    xBrokerAddress.sin_address.ulIP_IPv4 = ulBrokerIPAddress;
+                }
             #else
-            {
-                xBrokerAddress.sin_addr = ulBrokerIPAddress;
-            }
+                {
+                    xBrokerAddress.sin_addr = ulBrokerIPAddress;
+                }
             #endif /* defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 ) */
 
             xBrokerAddress.sin_family = FREERTOS_AF_INET;

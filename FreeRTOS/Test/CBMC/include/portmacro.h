@@ -157,8 +157,8 @@ void vPortExitCritical( void );
 
     #ifdef __GNUC__
         #define portGET_HIGHEST_PRIORITY( uxTopPriority, uxReadyPriorities ) \
-    __asm volatile ( "bsr %1, %0\n\t"                                        \
-                     : "=r" ( uxTopPriority ) : "rm" ( uxReadyPriorities ) : "cc" )
+            __asm volatile ( "bsr %1, %0\n\t"                                        \
+                             : "=r" ( uxTopPriority ) : "rm" ( uxReadyPriorities ) : "cc" )
     #else
 
 /* BitScanReverse returns the bit position of the most significant '1'

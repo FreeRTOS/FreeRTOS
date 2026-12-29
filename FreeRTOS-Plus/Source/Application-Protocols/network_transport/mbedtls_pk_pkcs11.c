@@ -144,7 +144,9 @@ static int p11_ecdsa_sign( mbedtls_pk_context * pk,
                            unsigned char * pucSig,
                            size_t xSigBufferSize,
                            size_t * pxSigLen,
-                           int ( * plRng )( void *, unsigned char *, size_t ),
+                           int ( * plRng )( void *,
+                                            unsigned char *,
+                                            size_t ),
                            void * pvRng );
 
 /**
@@ -187,7 +189,9 @@ static int p11_ecdsa_verify( mbedtls_pk_context * pxMbedtlsPkCtx,
 
 static int p11_ecdsa_check_pair( mbedtls_pk_context * pxPub,
                                  mbedtls_pk_context * pxMbedtlsPkCtx,
-                                 int ( * lFRng )( void *, unsigned char *, size_t ),
+                                 int ( * lFRng )( void *,
+                                                  unsigned char *,
+                                                  size_t ),
                                  void * pvPRng );
 
 static void p11_ecdsa_debug( mbedtls_pk_context * pxMbedtlsPkCtx,
@@ -249,12 +253,16 @@ static int p11_rsa_sign( mbedtls_pk_context * pk,
                          unsigned char * sig,
                          size_t sig_size,
                          size_t * sig_len,
-                         int ( * f_rng )( void *, unsigned char *, size_t ),
+                         int ( * f_rng )( void *,
+                                          unsigned char *,
+                                          size_t ),
                          void * p_rng );
 
 static int p11_rsa_check_pair( mbedtls_pk_context * pvPub,
                                mbedtls_pk_context * pxMbedtlsPkCtx,
-                               int ( * lFRng )( void *, unsigned char *, size_t ),
+                               int ( * lFRng )( void *,
+                                                unsigned char *,
+                                                size_t ),
                                void * pvPRng );
 
 static void * p11_rsa_ctx_alloc( void );
@@ -684,7 +692,9 @@ static int p11_ecdsa_sign( mbedtls_pk_context * pk,
                            unsigned char * pucSig,
                            size_t xSigBufferSize,
                            size_t * pxSigLen,
-                           int ( * plRng )( void *, unsigned char *, size_t ),
+                           int ( * plRng )( void *,
+                                            unsigned char *,
+                                            size_t ),
                            void * pvRng )
 {
     CK_RV xResult = CKR_OK;
@@ -794,7 +804,9 @@ static int p11_ecdsa_verify( mbedtls_pk_context * pxMbedtlsPkCtx,
 
 static int p11_ecdsa_check_pair( mbedtls_pk_context * pxPub,
                                  mbedtls_pk_context * pxMbedtlsPkCtx,
-                                 int ( * lFRng )( void *, unsigned char *, size_t ),
+                                 int ( * lFRng )( void *,
+                                                  unsigned char *,
+                                                  size_t ),
                                  void * pvPRng )
 {
     P11EcDsaCtx_t * pxP11PrvKey = ( P11EcDsaCtx_t * ) pxMbedtlsPkCtx->pk_ctx;
@@ -919,7 +931,9 @@ static int p11_rsa_sign( mbedtls_pk_context * pk,
                          unsigned char * pucSig,
                          size_t xSigBufferSize,
                          size_t * pxSigLen,
-                         int ( * plRng )( void *, unsigned char *, size_t ),
+                         int ( * plRng )( void *,
+                                          unsigned char *,
+                                          size_t ),
                          void * pvRng )
 {
     CK_RV xResult = CKR_OK;
@@ -1004,7 +1018,9 @@ static int p11_rsa_sign( mbedtls_pk_context * pk,
 
 static int p11_rsa_check_pair( mbedtls_pk_context * pxPub,
                                mbedtls_pk_context * pxMbedtlsPkCtx,
-                               int ( * lFRng )( void *, unsigned char *, size_t ),
+                               int ( * lFRng )( void *,
+                                                unsigned char *,
+                                                size_t ),
                                void * pvPRng )
 {
     configASSERT( mbedtls_rsa_info.check_pair_func );

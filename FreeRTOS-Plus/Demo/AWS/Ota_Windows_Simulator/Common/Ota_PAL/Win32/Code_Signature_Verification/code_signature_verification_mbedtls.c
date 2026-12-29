@@ -81,7 +81,7 @@ typedef struct SignatureVerificationState
     BaseType_t xAsymmetricAlgorithm;
     BaseType_t xHashAlgorithm;
     mbedtls_sha256_context xSHA256Context;
-} SignatureVerificationState_t, * SignatureVerificationStatePtr_t;
+} SignatureVerificationState_t, *SignatureVerificationStatePtr_t;
 
 /**
  * @brief Initializes digital signature verification.

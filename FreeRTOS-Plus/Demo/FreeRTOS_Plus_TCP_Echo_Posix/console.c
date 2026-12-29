@@ -42,13 +42,13 @@ static StaticSemaphore_t xStdioMutexBuffer;
 void console_init( void )
 {
     #if ( configSUPPORT_STATIC_ALLOCATION == 1 )
-    {
-        xStdioMutex = xSemaphoreCreateMutexStatic( &xStdioMutexBuffer );
-    }
+        {
+            xStdioMutex = xSemaphoreCreateMutexStatic( &xStdioMutexBuffer );
+        }
     #else /* if( configSUPPORT_STATIC_ALLOCATION == 1 ) */
-    {
-        xStdioMutex = xSemaphoreCreateMutex();
-    }
+        {
+            xStdioMutex = xSemaphoreCreateMutex();
+        }
     #endif /* if( configSUPPORT_STATIC_ALLOCATION == 1 ) */
 }
 

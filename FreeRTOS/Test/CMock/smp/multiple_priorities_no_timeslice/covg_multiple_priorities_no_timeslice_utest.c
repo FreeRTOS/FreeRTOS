@@ -160,22 +160,22 @@ static void prvInitialiseTestStack( TCB_t * pxTCB,
                      ( size_t ) ulStackDepth * sizeof( StackType_t ) );
 
     #if ( portSTACK_GROWTH < 0 )
-    {
-        pxTopOfStack = &( pxTCB->pxStack[ ulStackDepth - ( uint32_t ) 1 ] );
-        pxTopOfStack = ( StackType_t * ) ( ( ( portPOINTER_SIZE_TYPE ) pxTopOfStack ) &
-                                           ( ~( ( portPOINTER_SIZE_TYPE ) portBYTE_ALIGNMENT_MASK ) ) );
-
-        #if ( configRECORD_STACK_HIGH_ADDRESS == 1 )
         {
-            pxTCB->pxEndOfStack = pxTopOfStack;
+            pxTopOfStack = &( pxTCB->pxStack[ ulStackDepth - ( uint32_t ) 1 ] );
+            pxTopOfStack = ( StackType_t * ) ( ( ( portPOINTER_SIZE_TYPE ) pxTopOfStack ) &
+                                               ( ~( ( portPOINTER_SIZE_TYPE ) portBYTE_ALIGNMENT_MASK ) ) );
+
+            #if ( configRECORD_STACK_HIGH_ADDRESS == 1 )
+                {
+                    pxTCB->pxEndOfStack = pxTopOfStack;
+                }
+            #endif /* configRECORD_STACK_HIGH_ADDRESS */
         }
-        #endif /* configRECORD_STACK_HIGH_ADDRESS */
-    }
     #else /* portSTACK_GROWTH */
-    {
-        pxTopOfStack = pxTCB->pxStack;
-        pxTCB->pxEndOfStack = pxTCB->pxStack + ( ulStackDepth - ( uint32_t ) 1 );
-    }
+        {
+            pxTopOfStack = pxTCB->pxStack;
+            pxTCB->pxEndOfStack = pxTCB->pxStack + ( ulStackDepth - ( uint32_t ) 1 );
+        }
     #endif /* portSTACK_GROWTH */
 
     ( void ) pxTopOfStack;

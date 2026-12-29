@@ -215,9 +215,9 @@ void vRegisterCLICommands( void )
     FreeRTOS_CLIRegisterCommand( &xIPConfig );
 
     #if ipconfigSUPPORT_OUTGOING_PINGS == 1
-    {
-        FreeRTOS_CLIRegisterCommand( &xPing );
-    }
+        {
+            FreeRTOS_CLIRegisterCommand( &xPing );
+        }
     #endif /* ipconfigSUPPORT_OUTGOING_PINGS */
 
     #if configINCLUDE_TRACE_RELATED_CLI_COMMANDS == 1

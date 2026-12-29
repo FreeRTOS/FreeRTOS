@@ -153,9 +153,9 @@ void vRegisterSampleCLICommands( void )
     FreeRTOS_CLIRegisterCommand( &xParameterEcho );
 
     #if ( configINCLUDE_TRACE_RELATED_CLI_COMMANDS == 1 )
-    {
-        FreeRTOS_CLIRegisterCommand( &xStartStopTrace );
-    }
+        {
+            FreeRTOS_CLIRegisterCommand( &xStartStopTrace );
+        }
     #endif
 }
 /*-----------------------------------------------------------*/

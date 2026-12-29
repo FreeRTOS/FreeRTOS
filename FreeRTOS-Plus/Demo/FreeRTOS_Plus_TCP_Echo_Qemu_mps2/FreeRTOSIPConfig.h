@@ -55,11 +55,11 @@ extern void vLoggingPrintf( const char * pcFormatString,
 #if ( ipconfigHAS_DEBUG_PRINTF == 1 )
     #include <stdio.h>
     #define FreeRTOS_debug_printf( X )   \
-    printf( "%p->%s %d: ",               \
-            xTaskGetCurrentTaskHandle(), \
-            __FUNCTION__,                \
-            __LINE__ );                  \
-    vLoggingPrintf X
+        printf( "%p->%s %d: ",               \
+                xTaskGetCurrentTaskHandle(), \
+                __FUNCTION__,                \
+                __LINE__ );                  \
+        vLoggingPrintf X
 #endif
 
 /* Set to 1 to print out non debugging messages, for example the output of the
@@ -70,11 +70,11 @@ extern void vLoggingPrintf( const char * pcFormatString,
 #if ( ipconfigHAS_PRINTF == 1 )
     #include <stdio.h>
     #define FreeRTOS_printf( X )         \
-    printf( "%p->%s %d: ",               \
-            xTaskGetCurrentTaskHandle(), \
-            __FUNCTION__,                \
-            __LINE__ );                  \
-    vLoggingPrintf X
+        printf( "%p->%s %d: ",               \
+                xTaskGetCurrentTaskHandle(), \
+                __FUNCTION__,                \
+                __LINE__ );                  \
+        vLoggingPrintf X
 #endif
 
 /* Define the byte order of the target MCU (the MCU FreeRTOS+TCP is executing

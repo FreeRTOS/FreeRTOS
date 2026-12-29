@@ -108,7 +108,6 @@ void mbedtls_platform_free( void * ptr )
         configASSERT( pMutex != NULL );
 
         #if ( configSUPPORT_STATIC_ALLOCATION == 1 )
-
             /* Create a statically-allocated FreeRTOS mutex. This should never fail as
              * storage is provided. */
 

@@ -117,13 +117,13 @@ static void prvSimpleClientTask( void * pvParameters )
      * this nodes IP address, and the port number being sent to.  The strange
      *  casting is to try and remove compiler warnings on 32 bit machines. */
     #if defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 )
-    {
-        xDestinationAddress.sin_address.ulIP_IPv4 = ulIPAddress;
-    }
+        {
+            xDestinationAddress.sin_address.ulIP_IPv4 = ulIPAddress;
+        }
     #else
-    {
-        xDestinationAddress.sin_addr = ulIPAddress;
-    }
+        {
+            xDestinationAddress.sin_addr = ulIPAddress;
+        }
     #endif /* defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 ) */
 
     xDestinationAddress.sin_port = ( uint16_t ) ( ( uint32_t ) pvParameters ) & 0xffffUL;

@@ -114,15 +114,15 @@ void vRegisterUDPCLICommands( void )
     FreeRTOS_CLIRegisterCommand( &xIPConfig );
 
     #if configINCLUDE_DEMO_DEBUG_STATS == 1
-    {
-        FreeRTOS_CLIRegisterCommand( &xIPDebugStats );
-    }
+        {
+            FreeRTOS_CLIRegisterCommand( &xIPDebugStats );
+        }
     #endif /* configINCLUDE_DEMO_DEBUG_STATS */
 
     #if ipconfigSUPPORT_OUTGOING_PINGS == 1
-    {
-        FreeRTOS_CLIRegisterCommand( &xPing );
-    }
+        {
+            FreeRTOS_CLIRegisterCommand( &xPing );
+        }
     #endif /* ipconfigSUPPORT_OUTGOING_PINGS */
 }
 /*-----------------------------------------------------------*/

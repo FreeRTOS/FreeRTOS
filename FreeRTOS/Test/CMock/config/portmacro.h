@@ -165,12 +165,12 @@ typedef unsigned long    UBaseType_t;
     #define portTASK_FUNCTION( vFunction, pvParameters )          void vFunction( void * pvParameters )
 #else
     #define portTASK_FUNCTION_PROTO( vFunction, pvParameters ) \
-    volatile int fool_static = 0;                              \
-    void vFunction( void * ( pvParameters ) )
+        volatile int fool_static = 0;                              \
+        void vFunction( void * ( pvParameters ) )
 
     #define portTASK_FUNCTION( vFunction, pvParameters ) \
-    volatile int fool_static2 = 0;                       \
-    void vFunction( void * ( pvParameters ) )
+        volatile int fool_static2 = 0;                       \
+        void vFunction( void * ( pvParameters ) )
 #endif
 
 #if ( configUSE_PORT_OPTIMISED_TASK_SELECTION == 1 )
@@ -183,11 +183,11 @@ typedef unsigned long    UBaseType_t;
     }
 
     #define portRECORD_READY_PRIORITY( uxPriority, uxReadyPriorities ) \
-    ( uxReadyPriorities ) |= ( 1UL << ( uxPriority ) )
+        ( uxReadyPriorities ) |= ( 1UL << ( uxPriority ) )
     #define portRESET_READY_PRIORITY( uxPriority, uxReadyPriorities ) \
-    ( uxReadyPriorities ) &= ~( 1UL << ( uxPriority ) )
+        ( uxReadyPriorities ) &= ~( 1UL << ( uxPriority ) )
     #define portGET_HIGHEST_PRIORITY( uxTopPriority, uxReadyPriorities ) \
-    uxTopPriority = ( 31UL - ( uint32_t ) ucPortCountLeadingZeros( ( uxReadyPriorities ) ) )
+        uxTopPriority = ( 31UL - ( uint32_t ) ucPortCountLeadingZeros( ( uxReadyPriorities ) ) )
 #endif /* if ( configUSE_PORT_OPTIMISED_TASK_SELECTION == 1 ) */
 
 /* We need to define it here because CMock does not recognize the

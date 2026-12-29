@@ -57,4 +57,10 @@ SECTIONS
         *(COMMON)
         _ebss = .;
     } > SRAM
+
+    /DISCARD/ :
+    {
+        *(.ARM.exidx*)
+        *(.ARM.extab*)
+    }
 }

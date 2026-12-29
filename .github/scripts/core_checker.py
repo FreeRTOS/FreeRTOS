@@ -328,6 +328,7 @@ FREERTOS_IGNORED_PATTERNS = [
     r'FreeRTOS/Demo/lwIP_AVR32_UC3/.*',
     r'FreeRTOS/Demo/Tensilica_Simulator_Xplorer_XCC/.*',
     r'FreeRTOS/Demo/CORTEX_LM3S102_GCC/makedefs',
+    r'FreeRTOS/Demo/CORTEX_LM3S811_GCC/makedefs',
     r'FreeRTOS/Demo/AVR32_UC3/FreeRTOSConfig.h',
     r'FreeRTOS/Demo/RX700_RX72N_EnvisionKit_GCC_e2studio/src/smc_gen/.*',
     r'FreeRTOS/Demo/RX700_RX72N_EnvisionKit_IAR_e2studio_EWRX/src/smc_gen/.*',

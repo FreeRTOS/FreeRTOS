@@ -5981,6 +5981,24 @@ void test_xTaskGenericNotifyWait_success_notif_not_received_no_wait( void )
     ASSERT_PORT_YIELD_WITHIN_API_NOT_CALLED();
 }
 
+void test_xTaskGenericNotifyWait_clears_entry_bits_without_pending_notification_or_wait( void )
+{
+    UBaseType_t uxIndexToWait = 0;
+    uint32_t ulNotificationValue = 0U;
+    BaseType_t ret;
+
+    ptcb = ( TCB_t * ) create_task();
+    ptcb->ucNotifyState[ uxIndexToWait ] = taskNOT_WAITING_NOTIFICATION;
+    ptcb->ulNotifiedValue[ uxIndexToWait ] = 0xA5U;
+
+    ret = xTaskGenericNotifyWait( uxIndexToWait, 0x0FU, 0U, &ulNotificationValue, 0 );
+
+    TEST_ASSERT_EQUAL( pdFALSE, ret );
+    TEST_ASSERT_EQUAL_HEX32( 0xA0U, ulNotificationValue );
+    TEST_ASSERT_EQUAL_HEX32( 0xA0U, ptcb->ulNotifiedValue[ uxIndexToWait ] );
+    ASSERT_PORT_YIELD_WITHIN_API_NOT_CALLED();
+}
+
 void test_xTaskGenericNotifyWait_success_notif_not_received_pull_null( void )
 {
     UBaseType_t uxIndexToWait = 0;

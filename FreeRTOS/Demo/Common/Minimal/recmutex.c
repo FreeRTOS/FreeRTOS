@@ -281,12 +281,12 @@ static void prvRecursiveMutexPollingTask( void * pvParameters )
         if( xSemaphoreTakeRecursive( xMutex, recmuNO_DELAY ) == pdPASS )
         {
             /* A peer that has published its suspended state has not necessarily
-             * left vTaskSuspend() yet, so on another core it is seen running. */
+            * left vTaskSuspend() yet, so on another core it is seen running. */
             #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
-            {
-                configASSERT( eTaskGetState( xControllingTaskHandle ) == eSuspended );
-                configASSERT( eTaskGetState( xBlockingTaskHandle ) == eSuspended );
-            }
+                {
+                    configASSERT( eTaskGetState( xControllingTaskHandle ) == eSuspended );
+                    configASSERT( eTaskGetState( xBlockingTaskHandle ) == eSuspended );
+                }
             #endif /* INCLUDE_eTaskGetState */
 
             /* Is the blocking task suspended? */
@@ -327,10 +327,10 @@ static void prvRecursiveMutexPollingTask( void * pvParameters )
                 }
 
                 #if ( INCLUDE_uxTaskPriorityGet == 1 )
-                {
-                    /* Check priority inherited. */
-                    configASSERT( uxTaskPriorityGet( NULL ) == recmuCONTROLLING_TASK_PRIORITY );
-                }
+                    {
+                        /* Check priority inherited. */
+                        configASSERT( uxTaskPriorityGet( NULL ) == recmuCONTROLLING_TASK_PRIORITY );
+                    }
                 #endif /* INCLUDE_uxTaskPriorityGet */
 
                 /* Priority inheritance raises the holder to the waiter's
@@ -338,10 +338,10 @@ static void prvRecursiveMutexPollingTask( void * pvParameters )
                  * on another core the holder legitimately sees it still
                  * running. */
                 #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
-                {
-                    configASSERT( eTaskGetState( xControllingTaskHandle ) == eBlocked );
-                    configASSERT( eTaskGetState( xBlockingTaskHandle ) == eBlocked );
-                }
+                    {
+                        configASSERT( eTaskGetState( xControllingTaskHandle ) == eBlocked );
+                        configASSERT( eTaskGetState( xBlockingTaskHandle ) == eBlocked );
+                    }
                 #endif /* INCLUDE_eTaskGetState */
 
                 /* Release the mutex, disinheriting the higher priority again. */
@@ -351,18 +351,18 @@ static void prvRecursiveMutexPollingTask( void * pvParameters )
                 }
 
                 #if ( INCLUDE_uxTaskPriorityGet == 1 )
-                {
-                    /* Check priority disinherited. */
-                    configASSERT( uxTaskPriorityGet( NULL ) == recmuPOLLING_TASK_PRIORITY );
-                }
+                    {
+                        /* Check priority disinherited. */
+                        configASSERT( uxTaskPriorityGet( NULL ) == recmuPOLLING_TASK_PRIORITY );
+                    }
                 #endif /* INCLUDE_uxTaskPriorityGet */
             }
         }
 
         #if configUSE_PREEMPTION == 0
-        {
-            taskYIELD();
-        }
+            {
+                taskYIELD();
+            }
         #endif
     }
 }

@@ -178,11 +178,11 @@ void main_tcp_echo_client_tasks( void )
 
         /* === End-point 0 === */
         FreeRTOS_FillEndPoint( &( xInterfaces[ 0 ] ), &( xEndPoints[ 0 ] ), ucIPAddress, ucNetMask, ucGatewayAddress, ucDNSServerAddress, ucMACAddress );
-    #if ( ipconfigUSE_DHCP != 0 )
-        {
-            /* End-point 0 wants to use DHCPv4. */
-            xEndPoints[ 0 ].bits.bWantDHCP = pdTRUE;
-        }
+        #if ( ipconfigUSE_DHCP != 0 )
+            {
+                /* End-point 0 wants to use DHCPv4. */
+                xEndPoints[ 0 ].bits.bWantDHCP = pdTRUE;
+            }
         #endif /* ( ipconfigUSE_DHCP != 0 ) */
 
         xReturn = FreeRTOS_IPInit_Multi();
@@ -248,10 +248,10 @@ BaseType_t xTasksAlreadyCreated = pdFALSE;
              * demo tasks. */
 
             #if ( mainCREATE_TCP_ECHO_TASKS_SINGLE == 1 )
-            {
-                vStartTCPEchoClientTasks_SingleTasks( mainECHO_CLIENT_TASK_STACK_SIZE,
-                                                      mainECHO_CLIENT_TASK_PRIORITY );
-            }
+                {
+                    vStartTCPEchoClientTasks_SingleTasks( mainECHO_CLIENT_TASK_STACK_SIZE,
+                                                          mainECHO_CLIENT_TASK_PRIORITY );
+                }
             #endif /* mainCREATE_TCP_ECHO_TASKS_SINGLE */
 
             xTasksAlreadyCreated = pdTRUE;

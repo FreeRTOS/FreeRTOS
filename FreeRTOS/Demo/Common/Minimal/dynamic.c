@@ -327,9 +327,9 @@ static portTASK_FUNCTION( vCounterControlTask, pvParameters )
             vTaskSuspend( xContinuousIncrementHandle );
             {
                 #if ( INCLUDE_eTaskGetState == 1 )
-                {
-                    configASSERT( eTaskGetState( xContinuousIncrementHandle ) == eSuspended );
-                }
+                    {
+                        configASSERT( eTaskGetState( xContinuousIncrementHandle ) == eSuspended );
+                    }
                 #endif /* INCLUDE_eTaskGetState */
 
                 ulLastCounter = ulCounter;
@@ -341,18 +341,18 @@ static portTASK_FUNCTION( vCounterControlTask, pvParameters )
             #endif
 
             #if ( INCLUDE_eTaskGetState == 1 )
-            {
-                #if ( configNUMBER_OF_CORES > 1 )
                 {
-                    eTaskState eState = eTaskGetState( xContinuousIncrementHandle );
-                    configASSERT( ( eState == eReady ) || ( eState == eRunning ) );
+                    #if ( configNUMBER_OF_CORES > 1 )
+                        {
+                            eTaskState eState = eTaskGetState( xContinuousIncrementHandle );
+                            configASSERT( ( eState == eReady ) || ( eState == eRunning ) );
+                        }
+                    #else
+                        {
+                            configASSERT( eTaskGetState( xContinuousIncrementHandle ) == eReady );
+                        }
+                    #endif
                 }
-                #else
-                {
-                    configASSERT( eTaskGetState( xContinuousIncrementHandle ) == eReady );
-                }
-                #endif
-            }
             #endif /* INCLUDE_eTaskGetState */
 
             /* Now delay to ensure the other task has processor time. */
@@ -383,9 +383,9 @@ static portTASK_FUNCTION( vCounterControlTask, pvParameters )
         ulCounter = ( uint32_t ) 0;
 
         #if ( INCLUDE_eTaskGetState == 1 )
-        {
-            configASSERT( eTaskGetState( xLimitedIncrementHandle ) == eSuspended );
-        }
+            {
+                configASSERT( eTaskGetState( xLimitedIncrementHandle ) == eSuspended );
+            }
         #endif /* INCLUDE_eTaskGetState */
 
         /* Resume the limited count task which has a higher priority than us.
@@ -400,9 +400,9 @@ static portTASK_FUNCTION( vCounterControlTask, pvParameters )
         /* This task should not run again until xLimitedIncrementHandle has
          * suspended itself. */
         #if ( INCLUDE_eTaskGetState == 1 )
-        {
-            configASSERT( eTaskGetState( xLimitedIncrementHandle ) == eSuspended );
-        }
+            {
+                configASSERT( eTaskGetState( xLimitedIncrementHandle ) == eSuspended );
+            }
         #endif /* INCLUDE_eTaskGetState */
 
         /* Does the counter variable have the expected value? */
@@ -487,9 +487,9 @@ static portTASK_FUNCTION( vQueueReceiveWhenSuspendedTask, pvParameters )
             xTaskResumeAll();
 
             #if configUSE_PREEMPTION == 0
-            {
-                taskYIELD();
-            }
+                {
+                    taskYIELD();
+                }
             #endif
         } while( xGotValue == pdFALSE );
 

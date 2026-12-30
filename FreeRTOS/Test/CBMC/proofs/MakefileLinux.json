@@ -21,6 +21,9 @@
     "INC": [
 	"$(PROOFS)/../windows"
     ],
+    "OPT": [
+	"-std=gnu11"
+    ],
     "RM": [
 	"$(RM)"
     ],

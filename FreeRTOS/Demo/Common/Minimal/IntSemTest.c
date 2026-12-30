@@ -57,7 +57,7 @@
 #define intsemMAX_COUNT                         3
 
 /* With more than one core the master task waits for the state of the slave
- * task before it resumes it and before it checks its inherited priority. */
+* task before it resumes it and before it checks its inherited priority. */
 #if ( configNUMBER_OF_CORES > 1 ) && ( INCLUDE_eTaskGetState != 1 )
     #error IntSemTest.c needs INCLUDE_eTaskGetState set to 1 when configNUMBER_OF_CORES is more than 1
 #endif
@@ -226,7 +226,7 @@ static void prvWaitForSlaveToSuspend( void )
                 vTaskDelay( 1 );
             }
         } while( xWait != pdFALSE );
-    #endif
+    #endif /* if ( configNUMBER_OF_CORES > 1 ) */
 }
 /*-----------------------------------------------------------*/
 
@@ -257,9 +257,9 @@ static void prvTakeAndGiveInTheSameOrder( void )
      * waiter's priority inside xSemaphoreTake() before the waiter blocks - so
      * on another core the peer is legitimately seen still running. */
     #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
-    {
-        configASSERT( eTaskGetState( xSlaveHandle ) == eSuspended );
-    }
+        {
+            configASSERT( eTaskGetState( xSlaveHandle ) == eSuspended );
+        }
     #endif /* INCLUDE_eTaskGetState */
 
     if( uxTaskPriorityGet( NULL ) != intsemMASTER_PRIORITY )
@@ -280,9 +280,9 @@ static void prvTakeAndGiveInTheSameOrder( void )
     /* The slave has the higher priority so should now have executed and
      * blocked on the semaphore. */
     #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
-    {
-        configASSERT( eTaskGetState( xSlaveHandle ) == eBlocked );
-    }
+        {
+            configASSERT( eTaskGetState( xSlaveHandle ) == eBlocked );
+        }
     #endif /* INCLUDE_eTaskGetState */
 
     prvWaitForSlaveToBlock();
@@ -346,9 +346,9 @@ static void prvTakeAndGiveInTheSameOrder( void )
     }
 
     #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
-    {
-        configASSERT( eTaskGetState( xSlaveHandle ) == eSuspended );
-    }
+        {
+            configASSERT( eTaskGetState( xSlaveHandle ) == eSuspended );
+        }
     #endif /* INCLUDE_eTaskGetState */
 
     /* Reset the mutex ready for the next round. */
@@ -363,9 +363,9 @@ static void prvTakeAndGiveInTheOppositeOrder( void )
     /* Ensure the slave is suspended, and that this task is running at the
      * lower priority as expected as the start conditions. */
     #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
-    {
-        configASSERT( eTaskGetState( xSlaveHandle ) == eSuspended );
-    }
+        {
+            configASSERT( eTaskGetState( xSlaveHandle ) == eSuspended );
+        }
     #endif /* INCLUDE_eTaskGetState */
 
     if( uxTaskPriorityGet( NULL ) != intsemMASTER_PRIORITY )
@@ -386,9 +386,9 @@ static void prvTakeAndGiveInTheOppositeOrder( void )
     /* The slave has the higher priority so should now have executed and
      * blocked on the semaphore. */
     #if ( INCLUDE_eTaskGetState == 1 ) && ( configNUMBER_OF_CORES == 1 )
-    {
-        configASSERT( eTaskGetState( xSlaveHandle ) == eBlocked );
-    }
+        {
+            configASSERT( eTaskGetState( xSlaveHandle ) == eBlocked );
+        }
     #endif /* INCLUDE_eTaskGetState */
 
     prvWaitForSlaveToBlock();

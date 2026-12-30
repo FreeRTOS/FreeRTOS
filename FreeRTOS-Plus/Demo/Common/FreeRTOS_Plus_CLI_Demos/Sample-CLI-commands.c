@@ -185,21 +185,21 @@ void vRegisterSampleCLICommands( void )
     FreeRTOS_CLIRegisterCommand( &xParameterEcho );
 
     #if ( configGENERATE_RUN_TIME_STATS == 1 )
-    {
-        FreeRTOS_CLIRegisterCommand( &xRunTimeStats );
-    }
+        {
+            FreeRTOS_CLIRegisterCommand( &xRunTimeStats );
+        }
     #endif
 
     #if ( configINCLUDE_QUERY_HEAP_COMMAND == 1 )
-    {
-        FreeRTOS_CLIRegisterCommand( &xQueryHeap );
-    }
+        {
+            FreeRTOS_CLIRegisterCommand( &xQueryHeap );
+        }
     #endif
 
     #if ( configINCLUDE_TRACE_RELATED_CLI_COMMANDS == 1 )
-    {
-        FreeRTOS_CLIRegisterCommand( &xStartStopTrace );
-    }
+        {
+            FreeRTOS_CLIRegisterCommand( &xStartStopTrace );
+        }
     #endif
 }
 /*-----------------------------------------------------------*/

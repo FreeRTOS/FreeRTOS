@@ -135,26 +135,26 @@ static void prvUDPEchoClientTask( void * pvParameters )
      * configECHO_SERVER_ADDR3 in FreeRTOSConfig.h. */
 
     #ifdef configECHO_SERVER_ADDR_STRING
-    {
-        BaseType_t rc = FreeRTOS_inet_pton( FREERTOS_AF_INET6, configECHO_SERVER_ADDR_STRING, ( void * ) xEchoServerAddress.sin_address.xIP_IPv6.ucBytes );
+        {
+            BaseType_t rc = FreeRTOS_inet_pton( FREERTOS_AF_INET6, configECHO_SERVER_ADDR_STRING, ( void * ) xEchoServerAddress.sin_address.xIP_IPv6.ucBytes );
 
-        if( rc == pdPASS )
-        {
-            xFamily = FREERTOS_AF_INET6;
-            ucIPType = ipTYPE_IPv6;
+            if( rc == pdPASS )
+            {
+                xFamily = FREERTOS_AF_INET6;
+                ucIPType = ipTYPE_IPv6;
+            }
+            else
+            {
+                rc = FreeRTOS_inet_pton( FREERTOS_AF_INET4, configECHO_SERVER_ADDR_STRING, ( void * ) &( xEchoServerAddress.sin_address.ulIP_IPv4 ) );
+                configASSERT( rc == pdPASS );
+                xFamily = FREERTOS_AF_INET4;
+                ucIPType = ipTYPE_IPv4;
+            }
         }
-        else
-        {
-            rc = FreeRTOS_inet_pton( FREERTOS_AF_INET4, configECHO_SERVER_ADDR_STRING, ( void * ) &( xEchoServerAddress.sin_address.ulIP_IPv4 ) );
-            configASSERT( rc == pdPASS );
-            xFamily = FREERTOS_AF_INET4;
-            ucIPType = ipTYPE_IPv4;
-        }
-    }
     #else /* ifdef configECHO_SERVER_ADDR_STRING */
-    {
-        xEchoServerAddress.sin_address.ulIP_IPv4 = FreeRTOS_inet_addr_quick( configECHO_SERVER_ADDR0, configECHO_SERVER_ADDR1, configECHO_SERVER_ADDR2, configECHO_SERVER_ADDR3 );
-    }
+        {
+            xEchoServerAddress.sin_address.ulIP_IPv4 = FreeRTOS_inet_addr_quick( configECHO_SERVER_ADDR0, configECHO_SERVER_ADDR1, configECHO_SERVER_ADDR2, configECHO_SERVER_ADDR3 );
+        }
     #endif /* ifdef configECHO_SERVER_ADDR_STRING */
 
     xEchoServerAddress.sin_len = sizeof( xEchoServerAddress );
@@ -179,7 +179,6 @@ static void prvUDPEchoClientTask( void * pvParameters )
             sprintf( ( char * ) cTxString, "Message number %u\r\n", ulTxCount );
 
             #if USE_ZERO_COPY
-
                 /*
                  * First obtain a buffer of adequate length from the TCP/IP stack into which
                  * the string will be written. */
@@ -199,7 +198,6 @@ static void prvUDPEchoClientTask( void * pvParameters )
                                              &xEchoServerAddress,                      /* The destination address. */
                                              sizeof( xEchoServerAddress ) );
             #else /* if USE_ZERO_COPY */
-
                 /* Send the string to the socket.  ulFlags is set to 0, so the zero
                  * copy interface is not used.  That means the data from cTxString is
                  * copied into a network buffer inside FreeRTOS_sendto(), and cTxString

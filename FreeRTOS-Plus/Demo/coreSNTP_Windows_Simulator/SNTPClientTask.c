@@ -752,13 +752,13 @@ int32_t UdpTransport_Send( NetworkContext_t * pNetworkContext,
     int32_t bytesSent;
 
     #if defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 )
-    {
-        destinationAddress.sin_address.ulIP_IPv4 = FreeRTOS_htonl( serverAddr );
-    }
+        {
+            destinationAddress.sin_address.ulIP_IPv4 = FreeRTOS_htonl( serverAddr );
+        }
     #else
-    {
-        destinationAddress.sin_addr = FreeRTOS_htonl( serverAddr );
-    }
+        {
+            destinationAddress.sin_addr = FreeRTOS_htonl( serverAddr );
+        }
     #endif /* defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 ) */
 
     destinationAddress.sin_port = FreeRTOS_htons( serverPort );
@@ -829,19 +829,19 @@ static int32_t UdpTransport_Recv( NetworkContext_t * pNetworkContext,
             /* Convert the IP address of the sender's address to string for logging. */
             char stringAddr[ 16 ];
 
-        #if defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 )
-            {
-                FreeRTOS_inet_ntoa( sourceAddress.sin_address.ulIP_IPv4, stringAddr );
-            }
-        #else
-            {
-                FreeRTOS_inet_ntoa( sourceAddress.sin_addr, stringAddr );
-            }
-        #endif /* defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 ) */
+            #if defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 )
+                {
+                    FreeRTOS_inet_ntoa( sourceAddress.sin_address.ulIP_IPv4, stringAddr );
+                }
+            #else
+                {
+                    FreeRTOS_inet_ntoa( sourceAddress.sin_addr, stringAddr );
+                }
+            #endif /* defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 ) */
 
-        /* Log about reception of packet from unexpected sender. */
-        LogWarn( ( "Received UDP packet from unexpected source: Addr=%s Port=%u",
-                   stringAddr, FreeRTOS_ntohs( sourceAddress.sin_port ) ) );
+            /* Log about reception of packet from unexpected sender. */
+            LogWarn( ( "Received UDP packet from unexpected source: Addr=%s Port=%u",
+                       stringAddr, FreeRTOS_ntohs( sourceAddress.sin_port ) ) );
         #endif /* if defined( LIBRARY_LOG_LEVEL ) && ( LIBRARY_LOG_LEVEL != LOG_NONE ) */
     }
 

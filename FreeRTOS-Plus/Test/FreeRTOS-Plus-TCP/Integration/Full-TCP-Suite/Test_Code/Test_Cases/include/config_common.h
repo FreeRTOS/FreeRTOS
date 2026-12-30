@@ -281,16 +281,16 @@ typedef struct IotNetworkCredentials   IotTestNetworkCredentials_t;
     #define IOT_TEST_NETWORK_CREDENTIALS_INITIALIZER    AWS_IOT_NETWORK_CREDENTIALS_AFR_INITIALIZER
 #else
     #define IOT_TEST_NETWORK_CREDENTIALS_INITIALIZER           \
-    {                                                          \
-        .disableSni = false,                                   \
-        .pAlpnProtos = NULL,                                   \
-        .pRootCa = NULL,                                       \
-        .pClientCert = keyCLIENT_CERTIFICATE_PEM,              \
-        .pPrivateKey = keyCLIENT_PRIVATE_KEY_PEM,              \
-        .rootCaSize = 0,                                       \
-        .clientCertSize = sizeof( keyCLIENT_CERTIFICATE_PEM ), \
-        .privateKeySize = sizeof( keyCLIENT_PRIVATE_KEY_PEM )  \
-    }
+        {                                                          \
+            .disableSni = false,                                   \
+            .pAlpnProtos = NULL,                                   \
+            .pRootCa = NULL,                                       \
+            .pClientCert = keyCLIENT_CERTIFICATE_PEM,              \
+            .pPrivateKey = keyCLIENT_PRIVATE_KEY_PEM,              \
+            .rootCaSize = 0,                                       \
+            .clientCertSize = sizeof( keyCLIENT_CERTIFICATE_PEM ), \
+            .privateKeySize = sizeof( keyCLIENT_PRIVATE_KEY_PEM )  \
+        }
 #endif /* if clientcredentialMQTT_BROKER_PORT == 443 */
 
 /* Network initialization and cleanup functions are not needed on FreeRTOS. */

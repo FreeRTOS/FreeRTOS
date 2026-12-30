@@ -115,6 +115,18 @@ class BaseRelease:
         else:
             return 'https://github.com/%s.git' % repo_name
 
+    def downloadTag(self, path):
+        '''
+        Download the files of the release tag, with submodules, to path.
+        A branch can have the same name as the tag, and "git clone -b" takes the branch then.
+        So fetch the tag by its full name.
+        '''
+        repo = Repo.init(path)
+        origin = repo.create_remote('origin', self.getRemoteEndpoint(self.repo_name))
+        origin.fetch('refs/tags/%s' % self.tag, progress=printDot, depth=1)
+        repo.git.checkout('FETCH_HEAD')
+        repo.git.submodule('update', '--init', '--recursive')
+
     def printReleases(self):
         releases = self.repo.get_releases()
         for r in releases:
@@ -172,15 +184,72 @@ class BaseRelease:
 
         self.commitChanges(self.commit_msg_prefix + 'Bump file header version to "%s"' % self.version)
 
+    def getGitRelease(self):
+        '''
+        Returns the release for self.tag, including a draft release, or None.
+        get_release(tag) does not return draft releases, so search the release list.
+        '''
+        for release in self.repo.get_releases():
+            if release.tag_name == self.tag:
+                return release
+
+        return None
+
+    def assertNotPublished(self):
+        '''
+        Immutable releases cannot be changed or replaced once published, so stop
+        before any commits or tags are pushed.
+        '''
+        if self.do_not_push:
+            return
+
+        release = self.getGitRelease()
+        assert release is None or release.draft, \
+            'A published release already exists for "%s". It cannot be overwritten.' % self.tag
+
+    def createDraftGitRelease(self, name, asset_name):
+        '''
+        Creates a draft release for self.tag and uploads the release zip to it.
+        Assets cannot be added to a published immutable release, so the release
+        stays a draft. The operator reviews it and publishes it manually.
+        '''
+        if self.do_not_push:
+            info('Skipping creating git release endpoint for "%s"...' % self.tag)
+            return
+
+        # A draft left by an earlier failed run is replaced.
+        release_queried = self.getGitRelease()
+        if release_queried is not None:
+            assert release_queried.draft, \
+                'A published release already exists for "%s". It cannot be overwritten.' % self.tag
+            info('Deleting existing draft release for "%s"...' % self.tag)
+            release_queried.delete_release()
+
+        info('Creating draft release for "%s"...' % self.tag)
+        release = self.repo.create_git_release(tag = self.tag,
+                                               name = name,
+                                               message = self.description,
+                                               draft = True,
+                                               prerelease = False)
+        try:
+            info('Uploading release assets...')
+            release.upload_asset(self.zip_path, name=asset_name, content_type='application/zip')
+        except:
+            error('Failed to upload release assets. Deleting draft release for "%s".' % self.tag)
+            release.delete_release()
+            raise
+
+        info('Draft release "%s" is ready. Review it and publish it manually at https://github.com/%s/releases'
+             % (self.tag, self.repo_name))
+
     def deleteGitRelease(self):
         info('Deleting git release endpoint for "%s"' % self.tag)
 
-        try:
-            self.repo.get_release(self.tag).delete_release()
-        except UnknownObjectException:
+        release = self.getGitRelease()
+        if release is None:
             info('A release endpoint does not exist for "%s". No need to erase.' % self.tag)
-        except:
-            assert False, 'Encountered error while trying to delete git release endpoint'
+        else:
+            release.delete_release()
 
     def rollbackAutoCommits(self, n_autocommits=2, n_search=25):
         info('Rolling back "%s" autocommits' % self.tag)
@@ -270,11 +339,7 @@ class KernelRelease(BaseRelease):
 
         # Download a fresh copy for packaging.
         info('Downloading fresh copy of %s for packing...' % zip_name, end='')
-        packaged_repo = Repo.clone_from(self.getRemoteEndpoint(self.repo_name),
-                                        rel_repo_path,
-                                        multi_options=['--depth=1', '-b%s' % self.tag, '--recurse-submodules'],
-                                        progress=printDot,
-                                        branch=self.branch)
+        self.downloadTag(rel_repo_path)
         print()
 
         # Prune then zip package.
@@ -297,34 +362,20 @@ class KernelRelease(BaseRelease):
 
     def createGitRelease(self):
         '''
-        Creates/Overwrites release identified by target tag
+        Creates a draft release identified by target tag
         '''
         if self.do_not_push:
             info('Skipping creating git release endpoint for "%s"...' % self.tag)
         else:
-            # If this release already exists, delete it
-            try:
-                release_queried = self.repo.get_release(self.tag)
-
-                info('Overwriting existing git release endpoint for "%s"...' % self.tag)
-                release_queried.delete_release()
-            except UnknownObjectException:
-                info('Creating git release endpoint for "%s"...' % self.tag)
-
             # Create the release asset to upload.
             self.createReleaseZip()
 
-            # Create the new release endpoint at upload assets
-            release = self.repo.create_git_release(tag = self.tag,
-                                                name = 'V%s' % (self.version),
-                                                message = self.description,
-                                                draft = False,
-                                                prerelease = False)
-            info('Uploading release asssets...')
-            release.upload_asset(self.zip_path, name='FreeRTOS-KernelV%s.zip' % self.version, content_type='application/zip')
+            self.createDraftGitRelease('V%s' % self.version, 'FreeRTOS-KernelV%s.zip' % self.version)
 
     def autoRelease(self):
         info('Auto-releasing FreeRTOS Kernel V%s' % self.version)
+
+        self.assertNotPublished()
 
         self.pushTag()
 
@@ -413,11 +464,7 @@ class FreertosRelease(BaseRelease):
 
         # Download a fresh copy for packaging
         info('Downloading fresh copy of %s for packing...' % zip_name, end='')
-        packaged_repo = Repo.clone_from(self.getRemoteEndpoint(self.repo_name),
-                                        rel_repo_path,
-                                        multi_options=['--depth=1', '-b%s' % self.tag, '--recurse-submodules'],
-                                        progress=printDot,
-                                        branch=self.branch)
+        self.downloadTag(rel_repo_path)
         print()
 
         # Prune then zip package
@@ -440,32 +487,14 @@ class FreertosRelease(BaseRelease):
 
     def createGitRelease(self):
         '''
-        Creates/Overwrites release identified by target tag
+        Creates a draft release identified by target tag
         '''
-        if self.do_not_push:
-            info('Skipping creating git release endpoint for "%s"...' % self.tag)
-        else:
-            # If this release already exists, delete it
-            try:
-                release_queried = self.repo.get_release(self.tag)
-
-                info('Overwriting existing git release endpoint for "%s"...' % self.tag)
-                release_queried.delete_release()
-            except UnknownObjectException:
-                info('Creating git release endpoint for "%s"...' % self.tag)
-
-            # Create the new release endpoind at upload assets
-            release = self.repo.create_git_release(tag = self.tag,
-                                                name = 'FreeRTOSv%s' % (self.version),
-                                                message = self.description,
-                                                draft = False,
-                                                prerelease = False)
-
-            info('Uploading release asssets...')
-            release.upload_asset(self.zip_path, name='FreeRTOSv%s.zip' % self.version, content_type='application/zip')
+        self.createDraftGitRelease('FreeRTOSv%s' % self.version, 'FreeRTOSv%s.zip' % self.version)
 
     def autoRelease(self):
         info('Auto-releasing FreeRTOS V%s' % self.version)
+
+        self.assertNotPublished()
 
         self.updateFileHeaderVersions(['FreeRTOS Kernel V', 'FreeRTOS V', 'FreeRTOS Kernel <DEVELOPMENT BRANCH>', 'FreeRTOS <DEVELOPMENT BRANCH>'], 'FreeRTOS V%s' % self.version)
         self.updateSubmodulePointers()

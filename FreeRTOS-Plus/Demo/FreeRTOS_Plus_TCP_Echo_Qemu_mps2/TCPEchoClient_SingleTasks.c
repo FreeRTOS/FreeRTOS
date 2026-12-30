@@ -159,19 +159,19 @@
         xEchoServerAddress.sin_port = FreeRTOS_htons( echoECHO_PORT );
 
         #if defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 )
-        {
-            xEchoServerAddress.sin_address.ulIP_IPv4 = FreeRTOS_inet_addr_quick( configECHO_SERVER_ADDR0,
-                                                                                 configECHO_SERVER_ADDR1,
-                                                                                 configECHO_SERVER_ADDR2,
-                                                                                 configECHO_SERVER_ADDR3 );
-        }
+            {
+                xEchoServerAddress.sin_address.ulIP_IPv4 = FreeRTOS_inet_addr_quick( configECHO_SERVER_ADDR0,
+                                                                                     configECHO_SERVER_ADDR1,
+                                                                                     configECHO_SERVER_ADDR2,
+                                                                                     configECHO_SERVER_ADDR3 );
+            }
         #else
-        {
-            xEchoServerAddress.sin_addr = FreeRTOS_inet_addr_quick( configECHO_SERVER_ADDR0,
-                                                                    configECHO_SERVER_ADDR1,
-                                                                    configECHO_SERVER_ADDR2,
-                                                                    configECHO_SERVER_ADDR3 );
-        }
+            {
+                xEchoServerAddress.sin_addr = FreeRTOS_inet_addr_quick( configECHO_SERVER_ADDR0,
+                                                                        configECHO_SERVER_ADDR1,
+                                                                        configECHO_SERVER_ADDR2,
+                                                                        configECHO_SERVER_ADDR3 );
+            }
         #endif /* defined( ipconfigIPv4_BACKWARD_COMPATIBLE ) && ( ipconfigIPv4_BACKWARD_COMPATIBLE == 0 ) */
 
         xEchoServerAddress.sin_family = FREERTOS_AF_INET;

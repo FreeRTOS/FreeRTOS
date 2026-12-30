@@ -144,9 +144,9 @@ void vNTPClearCache( void )
 {
     ulIPAddressFound = 0U;
     #if ( ipconfigUSE_IPv6 != 0 )
-    {
-        memset( &( xIPAddressFound ), 0, sizeof xIPAddressFound );
-    }
+        {
+            memset( &( xIPAddressFound ), 0, sizeof xIPAddressFound );
+        }
     #endif
     xHasIPAddress = pdFALSE;
 }
@@ -162,9 +162,9 @@ void vNTPSetNTPType( BaseType_t aIPType,
             break;
 
             #if ( ipconfigUSE_IPv6 != 0 )
-                case 6:
-                    xPreferredHostType = FREERTOS_AF_INET6;
-                    break;
+                    case 6:
+                        xPreferredHostType = FREERTOS_AF_INET6;
+                        break;
             #endif
         default:
             break;
@@ -507,22 +507,22 @@ static void prvNTPTask( void * pvParameters )
 
     xStatus = EStatusLookup;
     #if ( ipconfigSOCKET_HAS_USER_SEMAPHORE != 0 ) || ( ipconfigUSE_CALLBACKS != 0 )
-    {
-        xNTPWakeupSem = xSemaphoreCreateBinary();
-    }
+        {
+            xNTPWakeupSem = xSemaphoreCreateBinary();
+        }
     #endif
 
     #if ( ipconfigUSE_CALLBACKS != 0 )
-    {
-        memset( &xHandler, '\0', sizeof( xHandler ) );
-        xHandler.pxOnUDPReceive = xOnUDPReceive;
-        FreeRTOS_setsockopt( xUDPSocket, 0, FREERTOS_SO_UDP_RECV_HANDLER, ( void * ) &xHandler, sizeof( xHandler ) );
-    }
+        {
+            memset( &xHandler, '\0', sizeof( xHandler ) );
+            xHandler.pxOnUDPReceive = xOnUDPReceive;
+            FreeRTOS_setsockopt( xUDPSocket, 0, FREERTOS_SO_UDP_RECV_HANDLER, ( void * ) &xHandler, sizeof( xHandler ) );
+        }
     #endif
     #if ( ipconfigSOCKET_HAS_USER_SEMAPHORE != 0 )
-    {
-        FreeRTOS_setsockopt( xUDPSocket, 0, FREERTOS_SO_SET_SEMAPHORE, ( void * ) &xNTPWakeupSem, sizeof( xNTPWakeupSem ) );
-    }
+        {
+            FreeRTOS_setsockopt( xUDPSocket, 0, FREERTOS_SO_SET_SEMAPHORE, ( void * ) &xNTPWakeupSem, sizeof( xNTPWakeupSem ) );
+        }
     #endif
 
     for( ; ; )
@@ -634,43 +634,43 @@ static void prvNTPTask( void * pvParameters )
         }
 
         #if ( ipconfigUSE_CALLBACKS != 0 )
-        {
-            xSemaphoreTake( xNTPWakeupSem, 5000 );
-        }
-        #else
-        {
-            uint32_t xAddressSize;
-            BaseType_t xReturned;
-
-            xAddressSize = sizeof( xAddress );
-            xReturned = FreeRTOS_recvfrom( xUDPSocket, ( void * ) cRecvBuffer, sizeof( cRecvBuffer ), 0, &xAddress, &xAddressSize );
-
-            switch( xReturned )
             {
-                case 0:
-                case -pdFREERTOS_ERRNO_EAGAIN:
-                case -pdFREERTOS_ERRNO_EINTR:
-                    break;
-
-                default:
-
-                    if( xReturned < sizeof( xNTPPacket ) )
-                    {
-                        FreeRTOS_printf( ( "FreeRTOS_recvfrom: returns %ld\n", xReturned ) );
-                    }
-                    else
-                    {
-                        prvReadTime( ( struct SNtpPacket * ) cRecvBuffer );
-
-                        if( xStatus != EStatusPause )
-                        {
-                            xStatus = EStatusPause;
-                        }
-                    }
-
-                    break;
+                xSemaphoreTake( xNTPWakeupSem, 5000 );
             }
-        }
+        #else
+            {
+                uint32_t xAddressSize;
+                BaseType_t xReturned;
+
+                xAddressSize = sizeof( xAddress );
+                xReturned = FreeRTOS_recvfrom( xUDPSocket, ( void * ) cRecvBuffer, sizeof( cRecvBuffer ), 0, &xAddress, &xAddressSize );
+
+                switch( xReturned )
+                {
+                    case 0:
+                    case -pdFREERTOS_ERRNO_EAGAIN:
+                    case -pdFREERTOS_ERRNO_EINTR:
+                        break;
+
+                    default:
+
+                        if( xReturned < sizeof( xNTPPacket ) )
+                        {
+                            FreeRTOS_printf( ( "FreeRTOS_recvfrom: returns %ld\n", xReturned ) );
+                        }
+                        else
+                        {
+                            prvReadTime( ( struct SNtpPacket * ) cRecvBuffer );
+
+                            if( xStatus != EStatusPause )
+                            {
+                                xStatus = EStatusPause;
+                            }
+                        }
+
+                        break;
+                }
+            }
         #endif /* if ( ipconfigUSE_CALLBACKS != 0 ) */
     }
 }

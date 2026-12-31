@@ -516,6 +516,11 @@ void test_xQueueRemoveFromSet_QueueNotEmpty( void )
 
     TEST_ASSERT_EQUAL( pdFALSE, xQueueRemoveFromSet( xQueue, xQueueSet ) );
 
+    /* Empty and remove the queue so that it can be deleted. */
+    TEST_ASSERT_EQUAL( xQueue, xQueueSelectFromSet( xQueueSet, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueReceive( xQueue, NULL, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueRemoveFromSet( xQueue, xQueueSet ) );
+
     vQueueDelete( xQueueSet );
     vQueueDelete( xQueue );
 }

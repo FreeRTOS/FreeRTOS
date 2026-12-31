@@ -97,6 +97,9 @@ void test_macro_xSemaphoreGiveFromISR_in_set_high_priority_pending_null_ptr( voi
 
     TEST_ASSERT_EQUAL( B_SEMPHR_AVAILABLE, uxSemaphoreGetCount( xSemaphoreTemp ) );
 
+    /* Take the semaphore and remove it from the set so that it can be deleted. */
+    TEST_ASSERT_EQUAL( pdTRUE, xSemaphoreTake( xSemaphore, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueRemoveFromSet( xSemaphore, xQueueSet ) );
     vSemaphoreDelete( xSemaphore );
     vQueueDelete( xQueueSet );
 }
@@ -134,6 +137,9 @@ void test_macro_xSemaphoreGiveFromISR_in_set_high_priority_pending( void )
 
     TEST_ASSERT_EQUAL( B_SEMPHR_AVAILABLE, uxSemaphoreGetCount( xSemaphoreTemp ) );
 
+    /* Take the semaphore and remove it from the set so that it can be deleted. */
+    TEST_ASSERT_EQUAL( pdTRUE, xSemaphoreTake( xSemaphore, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueRemoveFromSet( xSemaphore, xQueueSet ) );
     vSemaphoreDelete( xSemaphore );
     vQueueDelete( xQueueSet );
 }
@@ -171,6 +177,9 @@ void test_macro_xSemaphoreGiveFromISR_in_set_low_priority_pending( void )
 
     TEST_ASSERT_EQUAL( B_SEMPHR_AVAILABLE, uxSemaphoreGetCount( xSemaphoreTemp ) );
 
+    /* Take the semaphore and remove it from the set so that it can be deleted. */
+    TEST_ASSERT_EQUAL( pdTRUE, xSemaphoreTake( xSemaphore, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueRemoveFromSet( xSemaphore, xQueueSet ) );
     vSemaphoreDelete( xSemaphore );
     vQueueDelete( xQueueSet );
 }
@@ -201,6 +210,9 @@ void test_macro_xSemaphoreGiveFromISR_in_set_no_pending( void )
 
     TEST_ASSERT_EQUAL( B_SEMPHR_AVAILABLE, uxSemaphoreGetCount( xSemaphoreTemp ) );
 
+    /* Take the semaphore and remove it from the set so that it can be deleted. */
+    TEST_ASSERT_EQUAL( pdTRUE, xSemaphoreTake( xSemaphore, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueRemoveFromSet( xSemaphore, xQueueSet ) );
     vSemaphoreDelete( xSemaphore );
     vQueueDelete( xQueueSet );
 }

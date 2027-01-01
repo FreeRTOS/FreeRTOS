@@ -77,7 +77,9 @@
  *
  * The second test consists of a couple of very simple tasks that post onto a
  * queue while the scheduler is suspended.  This test was added to test parts
- * of the scheduler not exercised by the first test.
+ * of the scheduler not exercised by the first test.  With granular locks and
+ * the lock order check on, the tasks pass the value in a one item slot instead
+ * of the queue (see priUSE_SUSPENDED_SLOT below).
  *
  */
 
@@ -132,13 +134,61 @@ static volatile uint16_t usCheckVariable = ( uint16_t ) 0;
 static volatile BaseType_t xSuspendedQueueSendError = pdFALSE;
 static volatile BaseType_t xSuspendedQueueReceiveError = pdFALSE;
 
-/* Queue used by the second test. */
-static QueueHandle_t xSuspendedTestQueue;
-
 /* The value the queue receive task expects to receive next.  This is file
  * scope so xAreDynamicPriorityTasksStillRunning() can ensure it is still
  * incrementing. */
 static uint32_t ulExpectedValue = ( uint32_t ) 0;
+
+/* With granular locks the lock order check asserts on a queue call made while
+ * the scheduler is suspended, so the suspended send and receive use a one item
+ * slot instead of the queue. The suspension holds the kernel lock, so the two
+ * tasks never access the slot at the same time. */
+#if ( portUSING_GRANULAR_LOCKS == 1 ) && ( configNUMBER_OF_CORES > 1 ) && ( configCHECK_DATA_GROUP_LOCK_ORDER == 1 )
+    #define priUSE_SUSPENDED_SLOT    1
+#else
+    #define priUSE_SUSPENDED_SLOT    0
+#endif
+
+#if ( priUSE_SUSPENDED_SLOT == 1 )
+    static uint32_t ulSuspendedSlotValue;
+    static BaseType_t xSuspendedSlotFull = pdFALSE;
+    #define priSUSPENDED_SEND( pulValue )       prvSuspendedSlotSend( pulValue )
+    #define priSUSPENDED_RECEIVE( pulValue )    prvSuspendedSlotReceive( pulValue )
+
+    static BaseType_t prvSuspendedSlotSend( const uint32_t * pulValue )
+    {
+        BaseType_t xReturn = pdFALSE;
+
+        if( xSuspendedSlotFull == pdFALSE )
+        {
+            ulSuspendedSlotValue = *pulValue;
+            xSuspendedSlotFull = pdTRUE;
+            xReturn = pdTRUE;
+        }
+
+        return xReturn;
+    }
+
+    static BaseType_t prvSuspendedSlotReceive( uint32_t * pulValue )
+    {
+        BaseType_t xReturn = pdFALSE;
+
+        if( xSuspendedSlotFull != pdFALSE )
+        {
+            *pulValue = ulSuspendedSlotValue;
+            xSuspendedSlotFull = pdFALSE;
+            xReturn = pdTRUE;
+        }
+
+        return xReturn;
+    }
+#else /* if ( priUSE_SUSPENDED_SLOT == 1 ) */
+    /* Queue used by the second test. */
+    static QueueHandle_t xSuspendedTestQueue;
+
+    #define priSUSPENDED_SEND( pulValue )       xQueueSend( xSuspendedTestQueue, ( void * ) ( pulValue ), priNO_BLOCK )
+    #define priSUSPENDED_RECEIVE( pulValue )    xQueueReceive( xSuspendedTestQueue, ( void * ) ( pulValue ), priNO_BLOCK )
+#endif /* if ( priUSE_SUSPENDED_SLOT == 1 ) */
 
 /*-----------------------------------------------------------*/
 
@@ -148,18 +198,31 @@ static uint32_t ulExpectedValue = ( uint32_t ) 0;
  */
 void vStartDynamicPriorityTasks( void )
 {
-    xSuspendedTestQueue = xQueueCreate( priSUSPENDED_QUEUE_LENGTH, sizeof( uint32_t ) );
+    BaseType_t xCreated = pdTRUE;
 
-    if( xSuspendedTestQueue != NULL )
+    #if ( priUSE_SUSPENDED_SLOT == 0 )
+        {
+            xSuspendedTestQueue = xQueueCreate( priSUSPENDED_QUEUE_LENGTH, sizeof( uint32_t ) );
+
+            if( xSuspendedTestQueue != NULL )
+            {
+                /* vQueueAddToRegistry() adds the queue to the queue registry, if one is
+                 * in use.  The queue registry is provided as a means for kernel aware
+                 * debuggers to locate queues and has no purpose if a kernel aware debugger
+                 * is not being used.  The call to vQueueAddToRegistry() will be removed
+                 * by the pre-processor if configQUEUE_REGISTRY_SIZE is not defined or is
+                 * defined to be less than 1. */
+                vQueueAddToRegistry( xSuspendedTestQueue, "Suspended_Test_Queue" );
+            }
+            else
+            {
+                xCreated = pdFALSE;
+            }
+        }
+    #endif /* if ( priUSE_SUSPENDED_SLOT == 0 ) */
+
+    if( xCreated != pdFALSE )
     {
-        /* vQueueAddToRegistry() adds the queue to the queue registry, if one is
-         * in use.  The queue registry is provided as a means for kernel aware
-         * debuggers to locate queues and has no purpose if a kernel aware debugger
-         * is not being used.  The call to vQueueAddToRegistry() will be removed
-         * by the pre-processor if configQUEUE_REGISTRY_SIZE is not defined or is
-         * defined to be less than 1. */
-        vQueueAddToRegistry( xSuspendedTestQueue, "Suspended_Test_Queue" );
-
         xTaskCreate( vContinuousIncrementTask, "CNT_INC", priSTACK_SIZE, ( void * ) &ulCounter, tskIDLE_PRIORITY, &xContinuousIncrementHandle );
         xTaskCreate( vLimitedIncrementTask, "LIM_INC", priSTACK_SIZE, ( void * ) &ulCounter, tskIDLE_PRIORITY + 1, &xLimitedIncrementHandle );
         xTaskCreate( vCounterControlTask, "C_CTRL", priSUSPENDED_RX_TASK_STACK_SIZE, NULL, tskIDLE_PRIORITY, NULL );
@@ -378,7 +441,7 @@ static portTASK_FUNCTION( vQueueSendWhenSuspendedTask, pvParameters )
         vTaskSuspendAll();
         {
             /* We must not block while the scheduler is suspended! */
-            if( xQueueSend( xSuspendedTestQueue, ( void * ) &ulValueToSend, priNO_BLOCK ) != pdTRUE )
+            if( priSUSPENDED_SEND( &ulValueToSend ) != pdTRUE )
             {
                 xSuspendedQueueSendError = pdTRUE;
             }
@@ -413,7 +476,7 @@ static portTASK_FUNCTION( vQueueReceiveWhenSuspendedTask, pvParameters )
             {
                 vTaskSuspendAll();
                 {
-                    xGotValue = xQueueReceive( xSuspendedTestQueue, ( void * ) &ulReceivedValue, priNO_BLOCK );
+                    xGotValue = priSUSPENDED_RECEIVE( &ulReceivedValue );
                 }
 
                 if( xTaskResumeAll() != pdFALSE )

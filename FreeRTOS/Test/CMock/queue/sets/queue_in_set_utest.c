@@ -828,7 +828,11 @@ void test_macro_xQueueSend_in_set_blocking_success_locked_no_pending( void )
     /* Check that vPortYieldWithinAPI was called */
     TEST_ASSERT_EQUAL( NUM_CALLS_TO_INTERCEPT, td_task_getCount_vPortYieldWithinAPI() );
 
-    ( void ) xQueueRemoveFromSet( xQueue, xQueueSet );
+    /* Empty the queue and remove it from the set so that it can be deleted. */
+    uint32_t checkVal = INVALID_UINT32;
+    TEST_ASSERT_EQUAL( xQueue, xQueueSelectFromSet( xQueueSet, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueReceive( xQueue, &checkVal, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueRemoveFromSet( xQueue, xQueueSet ) );
     vQueueDelete( xQueueSet );
     vQueueDelete( xQueue );
 }
@@ -900,7 +904,11 @@ void test_macro_xQueueSend_in_set_blocking_fail_locked_high_prio_pending( void )
     /* Check that vTaskMissedYield was called */
     TEST_ASSERT_EQUAL( 1, td_task_getCount_vTaskMissedYield() );
 
-    ( void ) xQueueRemoveFromSet( xQueue, xQueueSet );
+    /* Empty the queue and remove it from the set so that it can be deleted. */
+    uint32_t checkVal = INVALID_UINT32;
+    TEST_ASSERT_EQUAL( xQueue, xQueueSelectFromSet( xQueueSet, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueReceive( xQueue, &checkVal, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueRemoveFromSet( xQueue, xQueueSet ) );
     vQueueDelete( xQueueSet );
     vQueueDelete( xQueue );
 }
@@ -945,7 +953,11 @@ void test_macro_xQueueSend_in_set_blocking_success_locked_low_prio_pending( void
 
     TEST_ASSERT_EQUAL( 0, td_task_getCount_vTaskMissedYield() );
 
-    ( void ) xQueueRemoveFromSet( xQueue, xQueueSet );
+    /* Empty the queue and remove it from the set so that it can be deleted. */
+    uint32_t checkVal = INVALID_UINT32;
+    TEST_ASSERT_EQUAL( xQueue, xQueueSelectFromSet( xQueueSet, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueReceive( xQueue, &checkVal, 0 ) );
+    TEST_ASSERT_EQUAL( pdTRUE, xQueueRemoveFromSet( xQueue, xQueueSet ) );
     vQueueDelete( xQueueSet );
     vQueueDelete( xQueue );
 }
